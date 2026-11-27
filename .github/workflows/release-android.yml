@@ -189,21 +189,15 @@ jobs:
               --generate-notes
           fi
 
-      - name: Finalize authenticated private manifest and attach it
+      - name: Attach public update manifest
         env:
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          ASSET_ID="$(gh api "repos/$REPOSITORY/releases/tags/$TAG_NAME" --jq '.assets[] | select(.name == "mobile-harness-online.apk") | .id')"
-          test -n "$ASSET_ID"
-          jq --arg url "https://api.github.com/repos/$REPOSITORY/releases/assets/$ASSET_ID" \
-            '.artifacts.online.url = $url' mobile-harness-update.json > mobile-harness-update.final.json
-          mv mobile-harness-update.final.json mobile-harness-update.json
-          gh release upload "$TAG_NAME" "mobile-harness-update.json#mobile-harness-update.json" --repo "$REPOSITORY" --clobber
+          gh release upload "$TAG_NAME" "mobile-harness-update.json#mobile-harness-update.json" --repo "${{ github.repository }}" --clobber
 
-      - name: Publish private update manifest
+      - name: Publish public update manifest
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -215,11 +209,11 @@ jobs:
           EXISTING_SHA="$(gh api "$API_PATH" --jq '.sha' 2>/dev/null || true)"
           if [ -n "$EXISTING_SHA" ]; then
             gh api --method PUT "$API_PATH" \
-              -f message="chore(release): publish update manifest for $TAG_NAME" \
+              -f message="chore(release): publish public update manifest for $TAG_NAME" \
               -f content="$CONTENT" -f sha="$EXISTING_SHA" -f branch=main >/dev/null
           else
             gh api --method PUT "$API_PATH" \
-              -f message="chore(release): publish update manifest for $TAG_NAME" \
+              -f message="chore(release): publish public update manifest for $TAG_NAME" \
               -f content="$CONTENT" -f branch=main >/dev/null
           fi
-          echo "Private update manifest published to $REPOSITORY:main/app-update.json"
+          echo "Public update manifest published to $REPOSITORY:main/app-update.json"
