@@ -41,9 +41,8 @@ class AppUpdater(
         }
         val manifestHost = URL(manifestUrl).host.lowercase()
         val token = accessToken?.takeIf(String::isNotBlank)
-        if (manifestHost == "api.github.com" && token == null) {
-            throw IOException("Connect GitHub in Settings to check private app updates.")
-        }
+        // Public releases need no GitHub login. A token is used only when one
+        // is explicitly supplied for a private/custom manifest endpoint.
         val connection = URL(manifestUrl).openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = 8_000
@@ -51,7 +50,7 @@ class AppUpdater(
             connection.instanceFollowRedirects = manifestHost != "api.github.com"
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            if (manifestHost == "api.github.com") {
+            if (manifestHost == "api.github.com" && token != null) {
                 connection.setRequestProperty("Authorization", "Bearer $token")
             }
             connection.setRequestProperty("User-Agent", "MobileHarness/${BuildConfig.VERSION_NAME}")
@@ -60,7 +59,7 @@ class AppUpdater(
                 throw IOException("The private update manifest endpoint returned an unexpected redirect.")
             }
             if (code == 401 || code == 403) {
-                throw IOException("GitHub access expired or lacks private-repository access. Reconnect GitHub in Settings.")
+                throw IOException("The update manifest is not publicly accessible (HTTP $code).")
             }
             if (code !in 200..299) throw IOException("Update manifest request failed (HTTP $code).")
             if (!connection.url.protocol.equals("https", ignoreCase = true)) {
@@ -124,9 +123,8 @@ class AppUpdater(
         val target = File(directory, "mobile-harness-${BuildConfig.APP_VARIANT}.apk")
         val apkUrl = URL(info.apkUrl)
         val apkHost = apkUrl.host.lowercase()
-        // Debug-only test manifests may serve an APK from the same HTTPS tunnel
-        // that serves the manifest. Production releases remain restricted to
-        // authenticated GitHub release-asset API URLs.
+        // Debug-only test manifests may serve an APK from the same HTTPS tunnel.
+        // Production uses public GitHub release URLs and never needs a user token.
         val debugOverride = BuildConfig.DEBUG && manifestUrlOverride.isNotBlank()
         val token = if (debugOverride) {
             val overrideHost = URL(manifestUrlOverride).host.lowercase()
@@ -135,12 +133,11 @@ class AppUpdater(
             }
             null
         } else {
-            val validPrivateAssetPath = Regex("^/repos/[^/]+/[^/]+/releases/assets/[0-9]+/?$").matches(apkUrl.path)
-            if (apkUrl.protocol != "https" || apkHost != "api.github.com" || !validPrivateAssetPath) {
-                throw IOException("Private app updates must use a valid HTTPS GitHub release-asset API URL.")
+            val validPublicReleasePath = Regex("^/[^/]+/[^/]+/releases/download/[^/]+/[^/]+$").matches(apkUrl.path)
+            if (apkUrl.protocol != "https" || apkHost != "github.com" || !validPublicReleasePath) {
+                throw IOException("Stable updates must use a valid public HTTPS GitHub release URL.")
             }
-            accessToken?.takeIf(String::isNotBlank)
-                ?: throw IOException("Connect GitHub in Settings to download private app updates.")
+            null
         }
         var connection = apkUrl.openConnection() as HttpURLConnection
         var completed = false
@@ -154,8 +151,8 @@ class AppUpdater(
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             connection.setRequestProperty("User-Agent", "MobileHarness/${BuildConfig.VERSION_NAME}")
             val code = connection.responseCode
-            if (token != null && code in setOf(401, 403)) {
-                throw IOException("GitHub access expired or lacks private-repository access. Reconnect GitHub in Settings.")
+            if (code in setOf(401, 403)) {
+                throw IOException("The public release asset is not accessible (HTTP $code).")
             }
             if (code in setOf(301, 302, 303, 307, 308)) {
                 if (debugOverride) {
@@ -165,7 +162,9 @@ class AppUpdater(
                     ?: throw IOException("GitHub returned an invalid private asset redirect.")
                 val signedUrl = URL(apkUrl, location)
                 val signedHost = signedUrl.host.lowercase()
-                if (signedUrl.protocol != "https" || !signedHost.endsWith(".githubusercontent.com")) {
+                if (signedUrl.protocol != "https" ||
+                    !(signedHost == "release-assets.githubusercontent.com" || signedHost.endsWith(".githubusercontent.com"))
+                ) {
                     throw IOException("GitHub redirected the APK to an untrusted download host.")
                 }
                 connection.disconnect()
@@ -180,8 +179,8 @@ class AppUpdater(
                 check(code in 200..299) { str(R.string.rt_update_download_failed, code) }
             }
             val downloadCode = connection.responseCode
-            if (token != null && downloadCode in setOf(401, 403)) {
-                throw IOException("GitHub access expired or lacks private-repository access. Reconnect GitHub in Settings.")
+            if (downloadCode in setOf(401, 403)) {
+                throw IOException("The public release download was denied (HTTP $downloadCode).")
             }
             check(downloadCode in 200..299) { str(R.string.rt_update_download_failed, downloadCode) }
             check(connection.url.protocol.equals("https", ignoreCase = true)) {
@@ -193,7 +192,9 @@ class AppUpdater(
                     "The debug APK download left the manifest's trusted HTTPS host."
                 }
             } else {
-                check(finalHost == "api.github.com" || finalHost.endsWith(".githubusercontent.com")) {
+                check(finalHost == "github.com" || finalHost == "release-assets.githubusercontent.com" ||
+                    finalHost.endsWith(".githubusercontent.com")
+                ) {
                     "The APK download redirected outside GitHub's trusted asset hosts."
                 }
             }
