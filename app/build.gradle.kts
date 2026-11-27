@@ -28,7 +28,7 @@ val hasUploadSigning = listOf(
 val runtimeReleaseBaseUrl =
     "https://github.com/techjarves/Mobile-Harness/releases/download/runtime-2026.09.4"
 val appUpdateManifestUrl =
-    "https://api.github.com/repos/550ff/Mobile-Harness-Private/contents/app-update.json"
+    "https://raw.githubusercontent.com/550ff/Mobile-Harness-Private/main/app-update.json"
 val runtimeBundleDir = rootProject.layout.projectDirectory.dir("dist/runtime-bundles")
 val generatedRuntimeAssets = layout.buildDirectory.dir("generated/runtime-assets")
 
