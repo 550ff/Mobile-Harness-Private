@@ -288,13 +288,15 @@ import com.jarves.mh.R
 import com.jarves.mh.ui.theme.AppLanguage
 import com.jarves.mh.ui.theme.AppThemeMode
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.ExtendedFloatingActionButton
 
-private enum class RootScreen(@StringRes val labelRes: Int, val icon: ImageVector) {
-    PROJECTS(R.string.tab_projects, Icons.Default.Folder),
-    AGENT(R.string.tab_agent, Icons.Default.SmartToy),
-    SETTINGS(R.string.tab_settings, Icons.Default.Settings),
+private enum class RootScreen(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Default.Home),
+    PROJECTS("Projects", Icons.Default.Folder),
+    AGENT("Agents", Icons.Default.SmartToy),
+    SETTINGS("Settings", Icons.Default.Settings),
 }
 private enum class WorkspaceTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     CHAT(R.string.tab_chat, Icons.Default.AutoAwesome),
@@ -611,7 +613,7 @@ private fun InitialLanguageSetupScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BrandMark(compact = true)
                         Spacer(Modifier.width(9.dp))
-                        Text("Mobile Harness", fontWeight = FontWeight.Bold)
+                        Text("FORGE STUDIO", fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
@@ -2433,7 +2435,7 @@ private fun RootScreenHost(
     viewModel: MainViewModel,
     projectsListState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
 ) {
-    var screen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
+    var screen by rememberSaveable { mutableStateOf(RootScreen.HOME) }
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var openBackup by rememberSaveable { mutableStateOf(false) }
 
@@ -2464,9 +2466,9 @@ private fun RootScreenHost(
                         icon = {
                             BadgedBox(
                                 badge = { if (tab == RootScreen.SETTINGS && !state.backupFeatureSeen) Badge() },
-                            ) { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) }
+                            ) { Icon(tab.icon, contentDescription = tab.label) }
                         },
-                        label = { Text(stringResource(tab.labelRes), fontSize = 11.sp) },
+                        label = { Text(tab.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.primary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -2490,6 +2492,16 @@ private fun RootScreenHost(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (screen) {
+                RootScreen.HOME -> StudioDashboardScreen(
+                    state = state,
+                    onOpenProject = viewModel::openProject,
+                    onCreateProject = viewModel::createProject,
+                    onCreateQuickProject = viewModel::createQuickProject,
+                    onOpenProjects = { screen = RootScreen.PROJECTS },
+                    onOpenAgents = { screen = RootScreen.AGENT },
+                    onOpenSettings = { screen = RootScreen.SETTINGS },
+                    onOpenTerminal = { showQuickTerminal = true },
+                )
                 RootScreen.PROJECTS -> ProjectsScreen(
                     state = state,
                     listState = projectsListState,
