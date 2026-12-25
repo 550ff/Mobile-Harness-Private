@@ -126,27 +126,24 @@ class AppUpdater(
         // Debug-only test manifests may serve an APK from the same HTTPS tunnel.
         // Production uses public GitHub release URLs and never needs a user token.
         val debugOverride = BuildConfig.DEBUG && manifestUrlOverride.isNotBlank()
-        val token = if (debugOverride) {
+        if (debugOverride) {
             val overrideHost = URL(manifestUrlOverride).host.lowercase()
             if (apkUrl.protocol != "https" || apkHost != overrideHost) {
                 throw IOException("Debug update APKs must use the manifest's HTTPS host.")
             }
-            null
         } else {
             val validPublicReleasePath = Regex("^/[^/]+/[^/]+/releases/download/[^/]+/[^/]+$").matches(apkUrl.path)
             if (apkUrl.protocol != "https" || apkHost != "github.com" || !validPublicReleasePath) {
                 throw IOException("Stable updates must use a valid public HTTPS GitHub release URL.")
             }
-            null
         }
         var connection = apkUrl.openConnection() as HttpURLConnection
         var completed = false
         try {
             connection.connectTimeout = 15_000
             connection.readTimeout = 60_000
-            // Never forward the private-repository token to GitHub's signed asset host.
+            // APK downloads are public-release or same-host debug downloads; never attach credentials.
             connection.instanceFollowRedirects = false
-            if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Accept", "application/octet-stream")
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             connection.setRequestProperty("User-Agent", "MobileHarness/${BuildConfig.VERSION_NAME}")
