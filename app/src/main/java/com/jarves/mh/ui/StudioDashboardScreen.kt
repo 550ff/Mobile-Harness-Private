@@ -260,7 +260,7 @@ fun StudioDashboardScreen(
                         val cachePercent = if (totalInput > 0) (it.cachedInputTokens * 100 / totalInput).toInt() else 0
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             UsageMetric(if (state.isRunning) "LIVE TASK" else "LAST TASK", "${it.totalTokens} tokens")
-                            UsageMetric("CACHE READ", "$cachePercent%")
+                            UsageMetric("CACHE READ", if (it.cacheReadReported) "$cachePercent%" else "Not reported")
                             UsageMetric("COST", it.costUsd?.let { value -> String.format(Locale.US, "$%.4f", value) } ?: "Not reported")
                         }
                     }
