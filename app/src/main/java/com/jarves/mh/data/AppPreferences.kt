@@ -215,6 +215,7 @@ class AppPreferences(private val context: Context) {
             .putString("provider_dsh_api", profile.dshApi)
             .putString("provider_openrouter_order", profile.openRouterProviderOrder)
             .putBoolean("provider_openrouter_allow_fallbacks", profile.openRouterAllowFallbacks)
+            .putString("provider_background_model", profile.backgroundModel)
         if (agent != null) {
             val prefix = providerPrefix(agent)
             editor
@@ -224,6 +225,7 @@ class AppPreferences(private val context: Context) {
                 .putString("${prefix}dsh_api", profile.dshApi)
                 .putString("${prefix}openrouter_order", profile.openRouterProviderOrder)
                 .putBoolean("${prefix}openrouter_allow_fallbacks", profile.openRouterAllowFallbacks)
+                .putString("${prefix}background_model", profile.backgroundModel)
         }
         editor.apply()
     }
@@ -298,6 +300,11 @@ class AppPreferences(private val context: Context) {
                 preferences.getBoolean("${sourcePrefix}openrouter_allow_fallbacks", true)
             } else {
                 true
+            },
+            backgroundModel = if (useStoredValues) {
+                preferences.getString("${sourcePrefix}background_model", "").orEmpty()
+            } else {
+                ""
             },
         )
     }
