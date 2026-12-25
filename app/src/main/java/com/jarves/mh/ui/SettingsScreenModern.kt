@@ -112,12 +112,11 @@ import com.jarves.mh.runtime.AntigravityAuthStatus
 import com.jarves.mh.runtime.FreeLlmApiController
 import com.jarves.mh.runtime.FreeLlmApiPhase
 import com.jarves.mh.runtime.FreeLlmApiService
-import com.jarves.mh.ui.theme.AppLanguage
 import com.jarves.mh.ui.theme.AppThemeMode
 import com.jarves.mh.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
 
-private enum class SettingsSection { APPEARANCE, LANGUAGE, TOOLS, FREELLMAPI, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL }
+private enum class SettingsSection { APPEARANCE, TOOLS, FREELLMAPI, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -293,48 +292,6 @@ fun SettingsScreen(
                         onStopInactiveProcesses = onStopInactiveProcesses,
                         onClearRuntimeCache = onClearRuntimeCache,
                     )
-                }
-            }
-
-            item {
-                val currentLang = AppLanguage.fromCode(state.languageCode)
-                val langSubtitle = currentLang.displayName
-                SettingsAccordion(
-                    title = stringResource(R.string.settings_language),
-                    subtitle = langSubtitle,
-                    icon = Icons.Default.Language,
-                    expanded = expanded == SettingsSection.LANGUAGE,
-                    onClick = { toggle(SettingsSection.LANGUAGE) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AppLanguage.entries.forEachIndexed { index, lang ->
-                            val isSelected = true
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSetLanguage(lang.code) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = lang.nativeName,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 14.sp,
-                                    )
-                                    Text(
-                                        text = lang.displayName,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                SelectionDot(isSelected)
-                            }
-                            if (index != AppLanguage.entries.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            }
-                        }
-                    }
                 }
             }
 
@@ -530,7 +487,7 @@ fun SettingsScreen(
                         Icon(Icons.Default.Settings, null, Modifier.size(20.dp), tint = PocketOrange)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Mobile Harness", fontWeight = FontWeight.SemiBold)
+                            Text("Forge Studio", fontWeight = FontWeight.SemiBold)
                             Text(stringResource(R.string.settings_app_desc), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("v${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

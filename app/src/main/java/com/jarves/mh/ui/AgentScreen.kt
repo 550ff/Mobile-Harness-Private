@@ -212,6 +212,9 @@ fun AgentScreen(
     var openRouterAllowFallbacks by rememberSaveable(state.provider.openRouterAllowFallbacks) {
         mutableStateOf(state.provider.openRouterAllowFallbacks)
     }
+    var backgroundModel by rememberSaveable(state.provider.backgroundModel) {
+        mutableStateOf(state.provider.backgroundModel)
+    }
     var apiKey by rememberSaveable(selectedKind) { mutableStateOf(getSavedApiKey(selectedKind)) }
     var savedKeys by remember(selectedKind, state.activeApiKeyName) {
         mutableStateOf(getSavedApiKeys(selectedKind))
@@ -302,6 +305,7 @@ fun AgentScreen(
                 dshApi = dshApi,
                 openRouterProviderOrder = openRouterProviderOrder,
                 openRouterAllowFallbacks = openRouterAllowFallbacks,
+                backgroundModel = backgroundModel,
             )
             when (val result = onDiscoverModels(profile, effectiveKey)) {
                 is ModelDiscoveryResult.Success -> {
@@ -1009,6 +1013,7 @@ fun AgentScreen(
                         selectedKind = selectedKind,
                         baseUrl = baseUrl,
                         model = model,
+                        backgroundModel = backgroundModel,
                         dshApi = dshApi,
                         openRouterProviderOrder = openRouterProviderOrder,
                         openRouterAllowFallbacks = openRouterAllowFallbacks,
@@ -1028,6 +1033,7 @@ fun AgentScreen(
                             selectedKind = kind
                             baseUrl = kind.defaultBaseUrl
                             model = kind.defaultModel
+                            backgroundModel = ""
                             dshApi = defaultDshApiForProvider(kind)
                             openRouterProviderOrder = ""
                             openRouterAllowFallbacks = true
@@ -1050,6 +1056,7 @@ fun AgentScreen(
                             keyConnectionStatuses = emptyMap()
                         },
                         onModel = { model = it; status = null; statusProviderMessage = null; keyConnectionStatuses = emptyMap() },
+                        onBackgroundModel = { backgroundModel = it },
                         onDshApi = { dshApi = it; status = null; statusProviderMessage = null; keyConnectionStatuses = emptyMap() },
                         onOpenRouterProviderOrder = {
                             openRouterProviderOrder = it
@@ -1112,6 +1119,7 @@ fun AgentScreen(
                                     dshApi = dshApi,
                                     openRouterProviderOrder = openRouterProviderOrder,
                                     openRouterAllowFallbacks = openRouterAllowFallbacks,
+                                    backgroundModel = backgroundModel,
                                 )
                                 if (kind == ProviderKind.CLAUDE) {
                                     onSaveProvider(profile, apiKey.trim())
@@ -1521,6 +1529,7 @@ private fun AgentProviderCard(
     selectedKind: ProviderKind,
     baseUrl: String,
     model: String,
+    backgroundModel: String,
     dshApi: String,
     openRouterProviderOrder: String,
     openRouterAllowFallbacks: Boolean,
@@ -1539,6 +1548,7 @@ private fun AgentProviderCard(
     onProvider: (ProviderKind) -> Unit,
     onBaseUrl: (String) -> Unit,
     onModel: (String) -> Unit,
+    onBackgroundModel: (String) -> Unit,
     onDshApi: (String) -> Unit,
     onOpenRouterProviderOrder: (String) -> Unit,
     onOpenRouterAllowFallbacks: (Boolean) -> Unit,
@@ -1669,7 +1679,13 @@ private fun AgentProviderCard(
                                 label = { Text(stringResource(R.string.st_provider_order)) },
                                 placeholder = { Text("exacto, together") },
                                 supportingText = {
-                                    Text(stringResource(R.string.st_provider_order_help))
+                                    Text(
+                                        if (openRouterProviderOrder.isBlank()) {
+                                            "Leave this blank to use automatic routing and per-chat cache affinity."
+                                        } else {
+                                            "A manual provider order takes priority over automatic sticky cache routing."
+                                        },
+                                    )
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -1747,6 +1763,25 @@ private fun AgentProviderCard(
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
             }
+
+                Text(
+                    "Background model (optional)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                OutlinedTextField(
+                    value = backgroundModel,
+                    onValueChange = onBackgroundModel,
+                    singleLine = true,
+                    placeholder = { Text("Leave blank to use the main model") },
+                    supportingText = {
+                        Text("Used for subagents and helper work. A smaller model can reduce cost; check that your provider supports its model ID.")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
 
             if (status != null) {
                 Column(modifier = Modifier.padding(start = 48.dp, end = 8.dp, bottom = 8.dp)) {

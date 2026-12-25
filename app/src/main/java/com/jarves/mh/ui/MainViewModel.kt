@@ -42,6 +42,7 @@ import com.jarves.mh.model.ProjectChat
 import com.jarves.mh.model.ProviderKind
 import com.jarves.mh.model.ProviderProfile
 import com.jarves.mh.model.RuntimeEvent
+import com.jarves.mh.model.TokenUsageSnapshot
 import com.jarves.mh.model.ToolRequest
 import com.jarves.mh.model.WorkspaceEntry
 import com.jarves.mh.model.projectSlug
@@ -336,6 +337,8 @@ data class AppUiState(
     val taskFinishedAtMillis: Long? = null,
     val workSegmentStartedAtMillis: Long? = null,
     val currentTaskRequest: String? = null,
+    val activeTaskUsage: TokenUsageSnapshot = TokenUsageSnapshot(),
+    val lastTaskUsage: TokenUsageSnapshot? = null,
     val previewReady: Boolean = false,
     val previewUrl: String? = null,
     val isRunning: Boolean = false,
@@ -2026,9 +2029,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(themeMode = mode) }
     }
 
-    fun setLanguage(code: String) {
-        preferences.languageCode = code
-        _state.update { it.copy(languageCode = code) }
+    fun setLanguage(@Suppress("UNUSED_PARAMETER") code: String) {
+        preferences.languageCode = "en"
+        preferences.initialLanguageSelected = true
+        _state.update { it.copy(languageCode = "en", initialLanguageSelected = true) }
     }
 
     fun finishInitialLanguageSetup() {
@@ -2045,8 +2049,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reopenInitialLanguageSetup() {
-        preferences.initialLanguageSelected = false
-        _state.update { it.copy(initialLanguageSelected = false) }
+        // Forge Studio ships an English-only interface; there is no language wizard to reopen.
+        preferences.initialLanguageSelected = true
+        preferences.languageCode = "en"
+        _state.update { it.copy(initialLanguageSelected = true, languageCode = "en") }
     }
 
     fun getSavedApiKey(kind: ProviderKind): String = vault.get(kind.name).orEmpty()
@@ -5119,7 +5125,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else when (event) {
                 is RuntimeEvent.SessionStarted -> current.copy(
                     activeSessionId = event.sessionId,
+                    activeTaskUsage = TokenUsageSnapshot(),
                     activity = current.activity.mapIndexed { index, item -> if (index == 0) item.copy(isComplete = true) else item },
+                )
+                is RuntimeEvent.ProviderUsage -> current.copy(
+                    activeTaskUsage = current.activeTaskUsage + event.usage,
                 )
                 is RuntimeEvent.AssistantDelta -> {
                     val timeline = if (current.liveThinking || current.liveProcess.any { !isNoisyRuntimeItem(it) }) {
@@ -5293,6 +5303,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
                         taskFinishedAtMillis = finishedAt,
                         currentTaskRequest = null,
+                        lastTaskUsage = current.activeTaskUsage.takeIf { it.hasUsage } ?: current.lastTaskUsage,
                     )
                 }
                 is RuntimeEvent.SessionFailed -> {
@@ -5316,6 +5327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         activity = listOf(ActivityItem("Task stopped", displayReason)) + current.activity,
                         taskFinishedAtMillis = finishedAt,
                         currentTaskRequest = null,
+                        lastTaskUsage = current.activeTaskUsage.takeIf { it.hasUsage } ?: current.lastTaskUsage,
                     )
                 }
             }

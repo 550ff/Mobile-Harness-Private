@@ -32,6 +32,15 @@ enum class ProviderKind(
         fixedBaseUrl = true,
         fixedProtocol = true,
     ),
+    GROQ(
+        "Groq",
+        "Free developer tier · fast OpenAI-compatible inference",
+        ProviderProtocol.OPENAI_CHAT,
+        "https://api.groq.com/openai/v1",
+        "openai/gpt-oss-20b",
+        fixedBaseUrl = true,
+        fixedProtocol = true,
+    ),
     NVIDIA_NIM(
         "NVIDIA NIM",
         "OpenAI-compatible models hosted by NVIDIA",
@@ -88,6 +97,7 @@ val DEEPSEEK_HARNESS_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.LLM_ROUTER,
     ProviderKind.KIMI,
     ProviderKind.NVIDIA_NIM,
+    ProviderKind.GROQ,
     ProviderKind.CUSTOM,
 )
 
@@ -95,12 +105,13 @@ val DSH_PROTOCOL_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.KIMI,
     ProviderKind.OPENCODE_ZEN,
     ProviderKind.NVIDIA_NIM,
+    ProviderKind.GROQ,
     ProviderKind.CUSTOM,
 )
 
 fun defaultDshApiForProvider(kind: ProviderKind): String = when (kind) {
     ProviderKind.OPENCODE_ZEN -> "openai-responses"
-    ProviderKind.NVIDIA_NIM -> "openai-completions"
+    ProviderKind.NVIDIA_NIM, ProviderKind.GROQ -> "openai-completions"
     else -> "anthropic-messages"
 }
 
@@ -153,6 +164,8 @@ data class ProviderProfile(
     val openRouterProviderOrder: String = "",
     /** Whether OpenRouter may use providers outside [openRouterProviderOrder]. */
     val openRouterAllowFallbacks: Boolean = true,
+    /** Optional lower-cost model for subagents and background tasks. Blank uses the main model. */
+    val backgroundModel: String = "",
 ) {
     /** Effective base URL: fixed kinds always resolve to their constant, ignoring stored drift. */
     val resolvedBaseUrl: String get() = if (kind.fixedBaseUrl) kind.defaultBaseUrl else baseUrl
@@ -295,10 +308,45 @@ data class ToolRequest(
     val risk: RiskLevel,
 )
 
+data class TokenUsageSnapshot(
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val cachedInputTokens: Long = 0L,
+    val cacheWriteInputTokens: Long = 0L,
+    val cacheReadReported: Boolean = false,
+    val costUsd: Double? = null,
+    val model: String = "",
+) {
+    val totalTokens: Long get() = inputTokens + outputTokens + cachedInputTokens + cacheWriteInputTokens
+    val hasUsage: Boolean get() = totalTokens > 0L || costUsd != null
+
+    operator fun plus(other: TokenUsageSnapshot): TokenUsageSnapshot = TokenUsageSnapshot(
+        inputTokens = inputTokens + other.inputTokens,
+        outputTokens = outputTokens + other.outputTokens,
+        cachedInputTokens = cachedInputTokens + other.cachedInputTokens,
+        cacheWriteInputTokens = cacheWriteInputTokens + other.cacheWriteInputTokens,
+        cacheReadReported = cacheReadReported || other.cacheReadReported,
+        costUsd = if (costUsd != null && other.costUsd != null) costUsd + other.costUsd else null,
+        model = other.model.ifBlank { model },
+    )
+
+    /** SSE usage snapshots are cumulative within one HTTP request; keep the newest maximum. */
+    fun mergeSnapshot(other: TokenUsageSnapshot): TokenUsageSnapshot = TokenUsageSnapshot(
+        inputTokens = maxOf(inputTokens, other.inputTokens),
+        outputTokens = maxOf(outputTokens, other.outputTokens),
+        cachedInputTokens = maxOf(cachedInputTokens, other.cachedInputTokens),
+        cacheWriteInputTokens = maxOf(cacheWriteInputTokens, other.cacheWriteInputTokens),
+        cacheReadReported = cacheReadReported || other.cacheReadReported,
+        costUsd = listOfNotNull(costUsd, other.costUsd).maxOrNull(),
+        model = other.model.ifBlank { model },
+    )
+}
+
 sealed interface RuntimeEvent {
     val sessionId: String
 
     data class SessionStarted(override val sessionId: String) : RuntimeEvent
+    data class ProviderUsage(override val sessionId: String, val usage: TokenUsageSnapshot) : RuntimeEvent
     data class AssistantDelta(override val sessionId: String, val text: String) : RuntimeEvent
     data class ReasoningProgress(override val sessionId: String, val estimatedTokens: Int) : RuntimeEvent
     data class ReasoningSummary(
