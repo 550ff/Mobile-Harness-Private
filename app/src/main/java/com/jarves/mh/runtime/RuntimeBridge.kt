@@ -152,25 +152,31 @@ object RuntimeLaunchConfigBuilder {
                 environment["ANTHROPIC_CUSTOM_HEADERS"] =
                     "X-FreeLLM-Compress: standard\nX-FreeLLM-Task-Type: code"
             }
-
         }
-            if (profile.kind == ProviderKind.LLM_ROUTER && !localGatewayUrl.isNullOrBlank() && !localGatewayToken.isNullOrBlank()) {
+
+        if (
+            profile.kind == ProviderKind.LLM_ROUTER &&
+            !localGatewayUrl.isNullOrBlank() &&
+            !localGatewayToken.isNullOrBlank()
+        ) {
             // The local HTTP proxy is reachable on loopback; require a per-session
             // random secret so other local apps cannot spend the saved provider key.
             environment["ANTHROPIC_CUSTOM_HEADERS"] = "X-Forge-Gateway-Token: $localGatewayToken"
         }
+
         // An explicitly configured economy model is used for Claude Code
-            // subagents and its Explore/Plan (Opus-alias) helpers. The main
-            // ANTHROPIC_MODEL and default Sonnet model remain untouched.
-            val backgroundModel = profile.backgroundModel.trim()
-            if (backgroundModel.isNotEmpty()) {
-                environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = backgroundModel
-                environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = backgroundModel
-                environment["ANTHROPIC_SMALL_MODEL"] = backgroundModel
-                environment["ANTHROPIC_FAST_MODEL"] = backgroundModel
-                environment["CLAUDE_CODE_SUBAGENT_MODEL"] = backgroundModel
-                environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"] = "1"
-            }
+        // subagents and its Explore/Plan (Opus-alias) helpers. The main
+        // ANTHROPIC_MODEL and default Sonnet model remain untouched.
+        val backgroundModel = profile.backgroundModel.trim()
+        if (backgroundModel.isNotEmpty()) {
+            environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = backgroundModel
+            environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = backgroundModel
+            environment["ANTHROPIC_SMALL_MODEL"] = backgroundModel
+            environment["ANTHROPIC_FAST_MODEL"] = backgroundModel
+            environment["CLAUDE_CODE_SUBAGENT_MODEL"] = backgroundModel
+            environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"] = "1"
+        }
+
         return RuntimeLaunchConfig(
             executable = "/usr/local/bin/claude",
             arguments = listOf("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"),
