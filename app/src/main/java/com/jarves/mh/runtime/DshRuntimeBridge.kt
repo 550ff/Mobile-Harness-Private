@@ -87,6 +87,7 @@ class DshRuntimeBridge(
         }
 
         var openRouterGateway: OpenRouterRoutingGateway? = null
+        var dshGatewayToken: String? = null
         runCatching {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
@@ -109,9 +110,18 @@ class DshRuntimeBridge(
             checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val baseRoute = DshRouteMapper.forProfile(provider)
-            openRouterGateway = if (
-                provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
-            ) OpenRouterRoutingGateway(provider, secret).start() else null
+            openRouterGateway = if (provider.kind == ProviderKind.LLM_ROUTER) {
+                val stickySessionId = stableOpenRouterSessionId(projectId, provider.model)
+                val gatewayToken = UUID.randomUUID().toString()
+                OpenRouterRoutingGateway(provider, secret, stickySessionId, gatewayToken) { usage ->
+                    eventBus.tryEmit(RuntimeEvent.ProviderUsage(sessionId, usage))
+                }.start().also {
+                    // DeepSeek Harness sends its configured API key as Bearer auth.
+                    // The local gateway validates this per-session token, then replaces
+                    // it with the real provider key when forwarding upstream.
+                    dshGatewayToken = gatewayToken
+                }
+            } else null
             val route = if (openRouterGateway != null && baseRoute.custom != null) {
                 baseRoute.copy(custom = baseRoute.custom.copy(baseUrl = openRouterGateway!!.url))
             } else {
@@ -123,7 +133,7 @@ class DshRuntimeBridge(
                 // PocketDev already confines the whole Linux guest with PRoot. Let dsh
                 // use every tool inside that boundary without an unavailable approval UI.
                 "DSH_PERMISSION_MODE" to "danger-full-access",
-                route.keyEnv to secret,
+                route.keyEnv to (dshGatewayToken ?: secret),
             )
             if (route.keyEnv != FALLBACK_KEY_ENV) environment.remove(FALLBACK_KEY_ENV)
 
