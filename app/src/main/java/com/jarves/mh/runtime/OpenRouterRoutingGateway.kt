@@ -72,6 +72,8 @@ internal fun parseOpenRouterUsage(payload: JSONObject): TokenUsageSnapshot? {
         "cache_creation_input_tokens",
         usage.optLong("cache_write_tokens", 0L),
     ).coerceAtLeast(0L)
+    val cacheReadReported = usage.has("cache_read_input_tokens") ||
+        usage.has("cached_tokens") || promptDetails.has("cached_tokens")
     val rawCost = usage.optDouble("cost", Double.NaN)
     val cost = rawCost.takeIf { it.isFinite() && it >= 0.0 }
     val model = payload.optString("model").ifBlank { message?.optString("model").orEmpty() }
@@ -80,6 +82,7 @@ internal fun parseOpenRouterUsage(payload: JSONObject): TokenUsageSnapshot? {
         outputTokens = output,
         cachedInputTokens = cached,
         cacheWriteInputTokens = cacheWrite,
+        cacheReadReported = cacheReadReported,
         costUsd = cost,
         model = model,
     ).takeIf { it.hasUsage }
