@@ -1,8 +1,8 @@
 <div align="center">
 
-  <img src="assets/readme/logo.svg" alt="Mobile Harness Logo" width="104" height="104" style="border-radius: 24px;" />
+  <img src="assets/readme/logo.svg" alt="Forge Studio Logo" width="104" height="104" style="border-radius: 24px;" />
 
-  # Mobile Harness
+  # Forge Studio
 
   ### *The complete autonomous AI development workspace for Android.*
 
@@ -32,7 +32,7 @@
 
 <p align="center">
   <a href="https://youtu.be/x5T56timmQw" target="_blank" rel="noopener noreferrer">
-    <img src="https://img.youtube.com/vi/x5T56timmQw/maxresdefault.jpg" alt="Mobile Harness Walkthrough and Live Product Demo" width="920" />
+    <img src="https://img.youtube.com/vi/x5T56timmQw/maxresdefault.jpg" alt="Forge Studio Walkthrough and Live Product Demo" width="920" />
   </a>
   <br />
   <sub>Watch the product walkthrough and demo &nbsp;|&nbsp; <i>Setting up Ubuntu, connecting Claude Code, and building an app on Android</i></sub>
@@ -44,11 +44,11 @@
 
 > [!IMPORTANT]
 > **Environment Security Notice**  
-> Mobile Harness runs on **ARM64 Android devices** using a private userspace PRoot layer. While isolated from other apps via standard Android sandbox permissions, PRoot is not a virtualization boundary or hardened security jail. Only execute projects and dependencies you own or trust.
+> Forge Studio runs on **ARM64 Android devices** using a private userspace PRoot layer. While isolated from other apps via standard Android sandbox permissions, PRoot is not a virtualization boundary or hardened security jail. Only execute projects and dependencies you own or trust.
 
 <br />
 
-## Download Mobile Harness
+## Download Forge Studio
 
 <div align="center">
   <p><strong>89.1 MB</strong> · Core, Python, and Android runtime bundles are downloaded only when needed. Supports secure in-app updates.</p>
@@ -66,7 +66,7 @@
 
 ## Capabilities
 
-Mobile Harness unites modern **Jetpack Compose UI** with a self-contained **Ubuntu 20.04 LTS subsystem**. It gives you a desktop-class software development environment in your pocket without requiring root access, unlocked bootloaders, or external applications like Termux.
+Forge Studio unites modern **Jetpack Compose UI** with a self-contained **Ubuntu 20.04 LTS subsystem**. It gives you a desktop-class software development environment in your pocket without requiring root access, unlocked bootloaders, or external applications like Termux.
 
 <table>
   <tr>
@@ -190,7 +190,7 @@ Launch the application and follow the interactive setup wizard:
 
 ## Model Providers
 
-Mobile Harness uses Claude Code's Anthropic-compatible API protocol. You can connect official endpoints or route requests through compatible translation proxies:
+Forge Studio uses Claude Code's Anthropic-compatible API protocol. You can connect official endpoints or route requests through compatible translation proxies:
 
 | Provider | Integration Type | Streaming | Tool Calling | Status | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -202,13 +202,13 @@ Mobile Harness uses Claude Code's Anthropic-compatible API protocol. You can con
 | **Custom API** | Endpoint Override | Compatible | Compatible | `Experimental` | User-configured gateway |
 
 > [!NOTE]
-> API keys are stored with hardware-backed Android Keystore AES-256-GCM encryption. Antigravity Google OAuth credentials are created and retained only by the official `agy` CLI in its persistent Linux home; Mobile Harness never reads or copies its tokens.
+> API keys are stored with hardware-backed Android Keystore AES-256-GCM encryption. Antigravity Google OAuth credentials are created and retained only by the official `agy` CLI in its persistent Linux home; Forge Studio never reads or copies its tokens.
 
 ### FreeLLMAPI on Android
 
 In **Settings → AI provider → Custom API**, use **FreeLLMAPI preset**, save the unified FreeLLMAPI key, then discover the gateway's Claude family aliases. The **Open app** shortcut launches the official FreeLLMAPI Android app when installed; enable its API Server there and use the local URL it displays. The Termux server's default port is `3001`.
 
-To route Opus requests to **Opus 5.5**, open FreeLLMAPI → **Keys → Anthropic model mapping → Opus** and pin the Opus 5.5 catalog model. Mobile Harness selects the gateway's advertised Opus/Sonnet/Haiku aliases; FreeLLMAPI resolves those aliases to the actual catalog model or its auto-router. The model picker intentionally lists FreeLLMAPI's Claude family aliases, not every underlying provider model; that is how its Anthropic Messages router exposes model selection.
+To route Opus requests to **Opus 5.5**, open FreeLLMAPI → **Keys → Anthropic model mapping → Opus** and pin the Opus 5.5 catalog model. Forge Studio selects the gateway's advertised Opus/Sonnet/Haiku aliases; FreeLLMAPI resolves those aliases to the actual catalog model or its auto-router. The model picker intentionally lists FreeLLMAPI's Claude family aliases, not every underlying provider model; that is how its Anthropic Messages router exposes model selection.
 
 For lower usage, the selected main model is preserved while small/background and sub-agent work uses the Haiku family; pin a small, efficient model to the Haiku family in FreeLLMAPI's mapping. Harness also sends FreeLLMAPI's `X-FreeLLM-Compress: standard` and `X-FreeLLM-Task-Type: code` hints. Prompt compression must be enabled in FreeLLMAPI's own settings; the gateway remains in control of the effective compression level.
 
@@ -220,18 +220,18 @@ For lower usage, the selected main model is preserved while small/background and
 | **DeepSeek Harness** | API-key providers | On demand | Existing DSH bridge and settings |
 | **Antigravity CLI** | Official Google OAuth flow | Version-pinned online download | Dedicated `agy` bridge, model, effort, and conversation IDs |
 
-For Antigravity, select **Antigravity CLI**, install it, and tap **Sign in with Google**. Mobile Harness starts the official CLI login, opens the freshly generated Google URL in the system browser, and sends the returned one-time code back to that waiting process. The app does not embed Google login in a WebView and does not construct its own OAuth request.
+For Antigravity, select **Antigravity CLI**, install it, and tap **Sign in with Google**. Forge Studio starts the official CLI login, opens the freshly generated Google URL in the system browser, and sends the returned one-time code back to that waiting process. The app does not embed Google login in a WebView and does not construct its own OAuth request.
 
 > [!WARNING]
-> Antigravity tasks currently launch with `--dangerously-skip-permissions`. This gives the official agent permission to run tools without individual PocketDev approval prompts. Use it only with projects and prompts you trust. Account quotas and service limits still apply; signing in does not provide unlimited usage.
+> Antigravity tasks currently launch with `--dangerously-skip-permissions`. This gives the official agent permission to run tools without individual Forge Studio approval prompts. Use it only with projects and prompts you trust. Account quotas and service limits still apply; signing in does not provide unlimited usage.
 
-When Android is selected during onboarding, Mobile Harness installs that complete toolchain into its private Ubuntu environment. Android projects can then be built with the workspace play button. The resulting debug APK is passed directly to Android's system package installer and launched after installation; USB debugging, wireless debugging, an ADB port, and a pairing code are not required. Android still requires the user to allow installs from Mobile Harness and confirm each installation.
+When Android is selected during onboarding, Forge Studio installs that complete toolchain into its private Ubuntu environment. Android projects can then be built with the workspace play button. The resulting debug APK is passed directly to Android's system package installer and launched after installation; USB debugging, wireless debugging, an ADB port, and a pairing code are not required. Android still requires the user to allow installs from Forge Studio and confirm each installation.
 
 <br />
 
 ## Architecture
 
-Mobile Harness bridges native Android Jetpack Compose to an isolated PRoot Linux execution layer via an optimized C++ JNI bridge:
+Forge Studio bridges native Android Jetpack Compose to an isolated PRoot Linux execution layer via an optimized C++ JNI bridge:
 
 ```mermaid
 flowchart TB
@@ -345,7 +345,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 <br />
 
-Mobile Harness allows downloading optional developer packs on demand to conserve space:
+Forge Studio allows downloading optional developer packs on demand to conserve space:
 
 * **Python Suite**: Python 3.10+, pip, virtualenv, and essential scientific C-extensions.
 * **Android & JVM**: OpenJDK 17 headless runtime and Gradle build tools.
@@ -383,7 +383,7 @@ Mobile-Harness/
 
 <br />
 
-* **Zero Cloud Intermediaries**: Mobile Harness connects your device directly to your chosen AI endpoint. No intermediate relays or telemetry servers collect your prompts or code.
+* **Zero Cloud Intermediaries**: Forge Studio connects your device directly to your chosen AI endpoint. No intermediate relays or telemetry servers collect your prompts or code.
 * **Scoped Storage**: Project imports and exports utilize Android's official Storage Access Framework (SAF) instead of broad shared storage access.
 * **Cryptographic Checksums**: Root filesystem archives and Claude Code CLI packages are verified via SHA-256 checksums prior to extraction.
 * **Encrypted Secrets**: API tokens are encrypted in hardware-backed storage via Android Keystore.
@@ -401,7 +401,7 @@ Read our complete [Privacy Policy](PRIVACY.md).
 
 </details>
 
-Mobile Harness is currently intended for signed direct APK distribution and private testing. Its Android-project workflow requests permission to submit user-built APKs to Android's package installer, which requires a dedicated Google Play policy declaration and approval if distributed through Play.
+Forge Studio is currently intended for signed direct APK distribution and private testing. Its Android-project workflow requests permission to submit user-built APKs to Android's package installer, which requires a dedicated Google Play policy declaration and approval if distributed through Play.
 
 <br />
 
@@ -410,13 +410,13 @@ Mobile Harness is currently intended for signed direct APK distribution and priv
 * **Architecture**: Exclusively supports 64-bit ARM (`arm64-v8a`) hardware.
 * **Process Isolation**: PRoot maps file systems and IDs in user space; it is not a cryptographically hardened container or VM.
 * **Terminal Emulation**: The process bridge handles standard CLI workflows and REPLs; specialized ncurses applications may experience minor layout artifacts.
-* **OS Process Management**: Heavy compilation workloads may be throttled if Android applies aggressive battery optimization. It is recommended to exempt Mobile Harness from battery optimization in device settings.
+* **OS Process Management**: Heavy compilation workloads may be throttled if Android applies aggressive battery optimization. It is recommended to exempt Forge Studio from battery optimization in device settings.
 
 <br />
 
 ## Legal & Trademarks
 
-* Mobile Harness is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Anthropic.
+* Forge Studio is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Anthropic.
 * **Claude** and **Claude Code** are trademarks of Anthropic, PBC. Claude Code CLI is downloaded directly from Anthropic's official distribution endpoints during setup and remains governed by Anthropic's license terms.
 * Ubuntu, Android, Kotlin, Node.js, Git, and other registered trademarks belong to their respective copyright holders.
 * Third-party open-source licenses are compiled in [`app/src/main/assets/licenses`](app/src/main/assets/licenses).
