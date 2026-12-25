@@ -27,6 +27,13 @@ class RuntimeDiagnosticsTest {
     }
 
     @Test
+    fun redactsUrlCredentials() {
+        val safe = RuntimeDiagnostics.redact("Connection failed: https://user:password123@example.test/api")
+        assertFalse(safe.contains("user:password123"))
+        assertTrue(safe.contains("https://[REDACTED]@example.test"))
+    }
+
+    @Test
     fun redactsGithubTokensAndJwtValues() {
         val safe = RuntimeDiagnostics.redact(
             "github_pat_1234567890abcdefghijkl eyJabcdefghijk.abcdefghijk.verylongsecretvalue",
