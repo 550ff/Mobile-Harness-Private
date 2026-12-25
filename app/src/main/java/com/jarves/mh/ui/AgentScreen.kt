@@ -1669,7 +1669,13 @@ private fun AgentProviderCard(
                                 label = { Text(stringResource(R.string.st_provider_order)) },
                                 placeholder = { Text("exacto, together") },
                                 supportingText = {
-                                    Text(stringResource(R.string.st_provider_order_help))
+                                    Text(
+                                        if (openRouterProviderOrder.isBlank()) {
+                                            "Leave this blank to use automatic routing and per-chat cache affinity."
+                                        } else {
+                                            "A manual provider order takes priority over automatic sticky cache routing."
+                                        },
+                                    )
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
