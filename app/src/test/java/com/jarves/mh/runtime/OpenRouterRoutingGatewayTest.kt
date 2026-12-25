@@ -78,6 +78,7 @@ class OpenRouterRoutingGatewayTest {
         assertEquals(1200L, usage!!.inputTokens)
         assertEquals(800L, usage.cachedInputTokens)
         assertEquals(100L, usage.cacheWriteInputTokens)
+        assertTrue(usage.cacheReadReported)
         assertEquals("claude-sonnet-4.6", usage.model)
     }
 
@@ -94,6 +95,7 @@ class OpenRouterRoutingGatewayTest {
         assertEquals(300L, usage!!.inputTokens)
         assertEquals(120L, usage.outputTokens)
         assertEquals(600L, usage.cachedInputTokens)
+        assertTrue(usage.cacheReadReported)
         assertEquals(1_020L, usage.totalTokens)
         assertNull(usage.costUsd)
     }
