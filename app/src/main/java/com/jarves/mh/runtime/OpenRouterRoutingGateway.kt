@@ -45,6 +45,11 @@ internal fun applyOpenRouterRouting(
     return source
 }
 
+/** Compare loopback gateway credentials without a data-dependent early exit. */
+internal fun isValidGatewayToken(provided: String?, expected: String): Boolean =
+    !provided.isNullOrBlank() &&
+        MessageDigest.isEqual(provided.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
+
 /** Extracts actual provider accounting. A missing cache/cost field is not reported as a saving. */
 internal fun parseOpenRouterUsage(payload: JSONObject): TokenUsageSnapshot? {
     val message = payload.optJSONObject("message")
@@ -85,6 +90,7 @@ internal class OpenRouterRoutingGateway(
     private val profile: ProviderProfile,
     private val apiKey: String,
     private val sessionId: String,
+    private val gatewayToken: String,
     private val onUsage: (TokenUsageSnapshot) -> Unit,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
@@ -118,6 +124,10 @@ internal class OpenRouterRoutingGateway(
         }
         val length = headers["content-length"]?.toIntOrNull() ?: 0
         val output = BufferedOutputStream(socket.getOutputStream())
+        if (!isValidGatewayToken(headers["x-forge-gateway-token"], gatewayToken)) {
+            writeJson(output, 401, errorJson("Unauthorized local gateway request"))
+            return
+        }
         if (length !in 0..MAX_REQUEST_BYTES) {
             writeJson(output, 413, errorJson("Request is too large"))
             return
