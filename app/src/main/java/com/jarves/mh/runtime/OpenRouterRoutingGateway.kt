@@ -127,7 +127,12 @@ internal class OpenRouterRoutingGateway(
         }
         val length = headers["content-length"]?.toIntOrNull() ?: 0
         val output = BufferedOutputStream(socket.getOutputStream())
-        if (!isValidGatewayToken(headers["x-forge-gateway-token"], gatewayToken)) {
+        val bearerToken = headers["authorization"]
+            ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
+            ?.substringAfter(' ')
+        if (!isValidGatewayToken(headers["x-forge-gateway-token"], gatewayToken) &&
+            !isValidGatewayToken(bearerToken, gatewayToken)
+        ) {
             writeJson(output, 401, errorJson("Unauthorized local gateway request"))
             return
         }
