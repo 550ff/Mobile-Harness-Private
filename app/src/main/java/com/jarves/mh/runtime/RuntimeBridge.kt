@@ -65,7 +65,12 @@ internal fun isEmbeddedFreeLlmApiEndpoint(baseUrl: String): Boolean = runCatchin
 }.getOrDefault(false)
 
 object RuntimeLaunchConfigBuilder {
-    fun build(profile: ProviderProfile, authToken: String? = null, localGatewayUrl: String? = null): RuntimeLaunchConfig {
+    fun build(
+        profile: ProviderProfile,
+        authToken: String? = null,
+        localGatewayUrl: String? = null,
+        localGatewayToken: String? = null,
+    ): RuntimeLaunchConfig {
         val freeLlmApi = profile.kind == ProviderKind.CUSTOM && isFreeLlmApiEndpoint(profile.baseUrl)
         val environment = linkedMapOf(
             "DISABLE_AUTOUPDATER" to "1",
@@ -149,7 +154,12 @@ object RuntimeLaunchConfigBuilder {
             }
 
         }
-            // An explicitly configured economy model is used for Claude Code
+            if (profile.kind == ProviderKind.LLM_ROUTER && !localGatewayUrl.isNullOrBlank() && !localGatewayToken.isNullOrBlank()) {
+            // The local HTTP proxy is reachable on loopback; require a per-session
+            // random secret so other local apps cannot spend the saved provider key.
+            environment["ANTHROPIC_CUSTOM_HEADERS"] = "X-Forge-Gateway-Token: $localGatewayToken"
+        }
+        // An explicitly configured economy model is used for Claude Code
             // subagents and its Explore/Plan (Opus-alias) helpers. The main
             // ANTHROPIC_MODEL and default Sonnet model remain untouched.
             val backgroundModel = profile.backgroundModel.trim()
