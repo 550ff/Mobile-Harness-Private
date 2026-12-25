@@ -1,44 +1,97 @@
 package com.jarves.mh.runtime
 
 import com.jarves.mh.model.ProviderProfile
+import com.jarves.mh.model.TokenUsageSnapshot
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Adds Mobile Harness' saved OpenRouter routing policy to Anthropic Messages requests. */
-internal fun applyOpenRouterRouting(source: JSONObject, profile: ProviderProfile): JSONObject {
-    val providers = profile.openRouterProviders
-    if (providers.isEmpty()) return source
-    val routing = JSONObject()
-        .put("order", JSONArray(providers))
-        .put("allow_fallbacks", profile.openRouterAllowFallbacks)
-    return source.put("provider", routing)
+/** Stable per-project/model key: Claude Code may make many HTTP requests inside one agent task. */
+internal fun stableOpenRouterSessionId(projectId: String, model: String): String {
+    val bytes = MessageDigest.getInstance("SHA-256")
+        .digest("$projectId|$model".toByteArray(Charsets.UTF_8))
+    val suffix = bytes.take(16).joinToString("") { "%02x".format(it) }
+    return "forge-$suffix"
 }
 
-/** Loopback proxy used because coding-agent CLIs do not expose OpenRouter's provider body field. */
+/** Adds sticky session metadata and, only when explicitly configured, a manual provider order. */
+internal fun applyOpenRouterRouting(
+    source: JSONObject,
+    profile: ProviderProfile,
+    sessionId: String,
+): JSONObject {
+    if (sessionId.isNotBlank() && !source.has("session_id")) {
+        source.put("session_id", sessionId.take(256))
+    }
+    val providers = profile.openRouterProviders
+    if (providers.isNotEmpty()) {
+        source.put(
+            "provider",
+            JSONObject()
+                .put("order", JSONArray(providers))
+                .put("allow_fallbacks", profile.openRouterAllowFallbacks),
+        )
+    }
+    return source
+}
+
+/** Extracts actual provider accounting. A missing cache/cost field is not reported as a saving. */
+internal fun parseOpenRouterUsage(payload: JSONObject): TokenUsageSnapshot? {
+    val message = payload.optJSONObject("message")
+    val usage = message?.optJSONObject("usage") ?: payload.optJSONObject("usage") ?: return null
+    val promptDetails = usage.optJSONObject("prompt_tokens_details") ?: JSONObject()
+    val input = usage.optLong("input_tokens", usage.optLong("prompt_tokens", 0L)).coerceAtLeast(0L)
+    val output = usage.optLong("output_tokens", usage.optLong("completion_tokens", 0L)).coerceAtLeast(0L)
+    val cached = usage.optLong(
+        "cache_read_input_tokens",
+        usage.optLong("cached_tokens", promptDetails.optLong("cached_tokens", 0L)),
+    ).coerceAtLeast(0L)
+    val cacheWrite = usage.optLong(
+        "cache_creation_input_tokens",
+        usage.optLong("cache_write_tokens", 0L),
+    ).coerceAtLeast(0L)
+    val rawCost = usage.optDouble("cost", Double.NaN)
+    val cost = rawCost.takeIf { it.isFinite() && it >= 0.0 }
+    val model = payload.optString("model").ifBlank { message?.optString("model").orEmpty() }
+    return TokenUsageSnapshot(
+        inputTokens = input,
+        outputTokens = output,
+        cachedInputTokens = cached,
+        cacheWriteInputTokens = cacheWrite,
+        costUsd = cost,
+        model = model,
+    ).takeIf { it.hasUsage }
+}
+
+/** Loopback proxy used because coding-agent CLIs do not expose OpenRouter's routing metadata. */
 internal class OpenRouterRoutingGateway(
     private val profile: ProviderProfile,
     private val apiKey: String,
+    private val sessionId: String,
+    private val onUsage: (TokenUsageSnapshot) -> Unit,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
-    val url: String = "http://127.0.0.1:${server.localPort}"
+    val url: String = "http://127.0.0.1:\${server.localPort}"
 
     fun start(): OpenRouterRoutingGateway = apply {
-        Thread({ acceptLoop() }, "mh-openrouter-routing").apply { isDaemon = true; start() }
+        Thread({ acceptLoop() }, "forge-openrouter-routing").apply { isDaemon = true; start() }
     }
 
     private fun acceptLoop() {
         while (running.get()) {
             runCatching { server.accept() }.getOrNull()?.let { socket ->
-                Thread({ socket.use(::handle) }, "mh-openrouter-request").apply { isDaemon = true; start() }
+                Thread({ socket.use(::handle) }, "forge-openrouter-request").apply { isDaemon = true; start() }
             }
         }
     }
@@ -69,6 +122,10 @@ internal class OpenRouterRoutingGateway(
             if (count < 0) break
             offset += count
         }
+        if (offset != length) {
+            writeJson(output, 400, errorJson("Incomplete request body"))
+            return
+        }
         if (path.endsWith("/count_tokens")) {
             writeJson(output, 200, JSONObject().put("input_tokens", body.decodeToString().length / 4 + 1).toString())
             return
@@ -79,7 +136,8 @@ internal class OpenRouterRoutingGateway(
         }
 
         runCatching {
-            val routedBody = applyOpenRouterRouting(JSONObject(body.decodeToString()), profile).toString().toByteArray()
+            val routedBody = applyOpenRouterRouting(JSONObject(body.decodeToString()), profile, sessionId)
+                .toString().toByteArray(Charsets.UTF_8)
             val endpoint = profile.resolvedBaseUrl.trimEnd('/') + path
             val connection = URL(endpoint).openConnection() as HttpURLConnection
             try {
@@ -96,13 +154,42 @@ internal class OpenRouterRoutingGateway(
 
                 val code = connection.responseCode
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val reason = if (code in 200..299) "OK" else "Error"
                 val contentType = connection.contentType ?: "application/json"
-                output.write(
-                    "HTTP/1.1 $code $reason\r\nContent-Type: $contentType\r\nConnection: close\r\n\r\n".toByteArray(),
-                )
-                stream?.use { it.copyTo(output, DEFAULT_BUFFER_SIZE) }
-                output.flush()
+                val reason = if (code in 200..299) "OK" else "Error"
+                if (contentType.contains("text/event-stream", ignoreCase = true) && stream != null) {
+                    output.write(
+                        "HTTP/1.1 $code $reason\r\nContent-Type: $contentType\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n".toByteArray(),
+                    )
+                    var requestUsage: TokenUsageSnapshot? = null
+                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            output.write((line + "\n").toByteArray(Charsets.UTF_8))
+                            if (line.startsWith("data:")) {
+                                val data = line.removePrefix("data:").trim()
+                                if (data.isNotBlank() && data != "[DONE]") {
+                                    parseOpenRouterUsage(JSONObject(data))?.let { usage ->
+                                        requestUsage = requestUsage?.mergeSnapshot(usage) ?: usage
+                                    }
+                                }
+                            }
+                            if (line.isEmpty()) output.flush()
+                        }
+                    }
+                    output.flush()
+                    requestUsage?.let { usage -> runCatching { onUsage(usage) } }
+                } else {
+                    val responseBody = stream?.use { it.readBytes() } ?: ByteArray(0)
+                    val parsedUsage = runCatching {
+                        parseOpenRouterUsage(JSONObject(responseBody.decodeToString()))
+                    }.getOrNull()
+                    output.write(
+                        "HTTP/1.1 $code $reason\r\nContent-Type: $contentType\r\nContent-Length: \${responseBody.size}\r\nConnection: close\r\n\r\n".toByteArray(),
+                    )
+                    output.write(responseBody)
+                    output.flush()
+                    parsedUsage?.let { usage -> runCatching { onUsage(usage) } }
+                }
             } finally {
                 connection.disconnect()
             }
@@ -113,8 +200,9 @@ internal class OpenRouterRoutingGateway(
 
     private fun writeJson(output: BufferedOutputStream, code: Int, body: String) {
         val bytes = body.toByteArray()
+        val reason = if (code in 200..299) "OK" else "Error"
         output.write(
-            "HTTP/1.1 $code Error\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(),
+            "HTTP/1.1 $code $reason\r\nContent-Type: application/json\r\nContent-Length: \${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(),
         )
         output.write(bytes)
         output.flush()
