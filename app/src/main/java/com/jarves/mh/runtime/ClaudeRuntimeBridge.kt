@@ -124,6 +124,7 @@ class ClaudeRuntimeBridge(
 
         var formatGateway: LocalFormatGateway? = null
         var openRouterGateway: OpenRouterRoutingGateway? = null
+        var openRouterGatewayToken: String? = null
         runCatching {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
@@ -158,7 +159,8 @@ class ClaudeRuntimeBridge(
                 // rotating the key per request would make the provider cache go cold.
                 val conversationKey = conversationHistory.firstOrNull { it.fromUser }?.id ?: projectId
                 val stickySessionId = stableOpenRouterSessionId("$projectId|$conversationKey", provider.model)
-                OpenRouterRoutingGateway(provider, secret, stickySessionId) { usage ->
+                openRouterGatewayToken = UUID.randomUUID().toString()
+                OpenRouterRoutingGateway(provider, secret, stickySessionId, openRouterGatewayToken.orEmpty()) { usage ->
                     eventBus.tryEmit(RuntimeEvent.ProviderUsage(sessionId, usage))
                 }.start()
             } else null
@@ -166,6 +168,7 @@ class ClaudeRuntimeBridge(
                 provider,
                 authToken = secret,
                 localGatewayUrl = formatGateway?.url ?: openRouterGateway?.url,
+                localGatewayToken = openRouterGatewayToken,
             )
             Log.d("ClaudeBridge", "Provider: ${provider.kind}, Model: ${provider.model}, BaseUrl: ${provider.baseUrl}")
             Log.d("ClaudeBridge", "Launch environment keys: ${launch.environment.keys}")
