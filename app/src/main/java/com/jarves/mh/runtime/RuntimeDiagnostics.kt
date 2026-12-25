@@ -16,7 +16,7 @@ internal object RuntimeDiagnostics {
 
     fun redact(value: String): String = redactions.foldIndexed(value) { index, text, pattern ->
         when (index) {
-            4 -> pattern.replace(text, "$1?[REDACTED]")
+            5 -> pattern.replace(text, "$1?[REDACTED]")
             else -> pattern.replace(text, "$1[REDACTED]")
         }
     }
