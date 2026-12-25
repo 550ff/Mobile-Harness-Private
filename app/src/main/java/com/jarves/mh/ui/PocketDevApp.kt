@@ -875,7 +875,7 @@ private fun BackgroundTaskSetupScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BrandMark(compact = true)
                         Spacer(Modifier.width(9.dp))
-                        Text("Mobile Harness", fontWeight = FontWeight.Bold)
+                        Text("FORGE STUDIO", fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
