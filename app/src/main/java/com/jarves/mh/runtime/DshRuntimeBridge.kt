@@ -768,6 +768,12 @@ internal object DshRouteMapper {
                 defaultModel = model,
                 custom = DshCustomRoute("openai-responses", profile.resolvedBaseUrl),
             )
+            ProviderKind.GROQ -> DshRoute(
+                name = "groq",
+                keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
+                defaultModel = model,
+                custom = DshCustomRoute("openai-completions", profile.resolvedBaseUrl),
+            )
             ProviderKind.NVIDIA_NIM -> DshRoute(
                 name = "nvidia-nim",
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
