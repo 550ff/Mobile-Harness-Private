@@ -302,6 +302,7 @@ data class TokenUsageSnapshot(
     val outputTokens: Long = 0L,
     val cachedInputTokens: Long = 0L,
     val cacheWriteInputTokens: Long = 0L,
+    val cacheReadReported: Boolean = false,
     val costUsd: Double? = null,
     val model: String = "",
 ) {
@@ -313,6 +314,7 @@ data class TokenUsageSnapshot(
         outputTokens = outputTokens + other.outputTokens,
         cachedInputTokens = cachedInputTokens + other.cachedInputTokens,
         cacheWriteInputTokens = cacheWriteInputTokens + other.cacheWriteInputTokens,
+        cacheReadReported = cacheReadReported || other.cacheReadReported,
         costUsd = if (costUsd != null && other.costUsd != null) costUsd + other.costUsd else null,
         model = other.model.ifBlank { model },
     )
@@ -323,6 +325,7 @@ data class TokenUsageSnapshot(
         outputTokens = maxOf(outputTokens, other.outputTokens),
         cachedInputTokens = maxOf(cachedInputTokens, other.cachedInputTokens),
         cacheWriteInputTokens = maxOf(cacheWriteInputTokens, other.cacheWriteInputTokens),
+        cacheReadReported = cacheReadReported || other.cacheReadReported,
         costUsd = listOfNotNull(costUsd, other.costUsd).maxOrNull(),
         model = other.model.ifBlank { model },
     )
