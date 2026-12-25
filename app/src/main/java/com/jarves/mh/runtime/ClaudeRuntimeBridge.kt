@@ -156,7 +156,8 @@ class ClaudeRuntimeBridge(
                 // Keep one stable OpenRouter sticky-routing key for this project/model.
                 // Claude Code creates a separate HTTP request for each tool-loop turn;
                 // rotating the key per request would make the provider cache go cold.
-                val stickySessionId = stableOpenRouterSessionId(projectId, provider.model)
+                val conversationKey = conversationHistory.firstOrNull { it.fromUser }?.id ?: projectId
+                val stickySessionId = stableOpenRouterSessionId("$projectId|$conversationKey", provider.model)
                 OpenRouterRoutingGateway(provider, secret, stickySessionId) { usage ->
                     eventBus.tryEmit(RuntimeEvent.ProviderUsage(sessionId, usage))
                 }.start()
