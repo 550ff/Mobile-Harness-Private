@@ -140,7 +140,7 @@ class DshRuntimeBridge(
             val guestWorkspacePath = "/workspace/$projectSlug"
             val contextPrompt = buildContextPrompt(prompt, conversationHistory, guestWorkspacePath, projectKind)
             val command = listOf("/usr/local/bin/dsh", "--profile", "sdk")
-            Log.d("DshBridge", "Route: ${route.name}, Model: ${provider.model}")
+            Log.i("DshBridge", "event=launch_configured session=${RuntimeDiagnostics.sessionTag(sessionId)} route=${route.name} model=${provider.model}")
             val process = installer.process(
                 installed.proot,
                 installed.rootfs,
@@ -164,10 +164,10 @@ class DshRuntimeBridge(
                 prompt = contextPrompt,
             )
             val exit = process.waitFor()
-            Log.d("DshBridge", "SDK process exited with code $exit")
+            Log.i("DshBridge", "event=process_exit session=${RuntimeDiagnostics.sessionTag(sessionId)} exit_code=$exit")
             val changed = checkpoints.changedFiles(workspace, before)
             if (changed.isNotEmpty()) {
-                Log.d("DshBridge", "Changed files: $changed")
+                Log.i("DshBridge", "event=workspace_changes session=${RuntimeDiagnostics.sessionTag(sessionId)} changed_file_count=${changed.size}")
                 checkpoints.saveChangedPaths(projectId, changed)
                 val details = checkpoints.buildChangeDetails(projectId, workspace, checkpoints.readChangedPaths(projectId))
                 eventBus.emit(RuntimeEvent.FilesChanged(sessionId, details))
@@ -189,7 +189,7 @@ class DshRuntimeBridge(
                 error(sdkResult.failure.ifBlank { "DeepSeek Harness stopped with exit code $exit" })
             }
         }.onFailure { error ->
-            Log.e("DshBridge", "Session failed", error)
+            Log.e("DshBridge", "event=session_failed session=${RuntimeDiagnostics.sessionTag(sessionId)} error=${RuntimeDiagnostics.safeError(error)}")
             val message = friendlyError(error)
             emitFailureOnce(sessionId, message)
             if (userStopRequested) {
@@ -691,7 +691,7 @@ class DshRuntimeBridge(
                     .putExtra(RuntimeExecutionService.EXTRA_DETAIL, detail),
             )
         }.onFailure { error ->
-            Log.w("DshBridge", "Could not post task result notification", error)
+            Log.w("DshBridge", "event=notification_failed error=${RuntimeDiagnostics.safeError(error)}")
             context.stopService(android.content.Intent(context, RuntimeExecutionService::class.java))
         }
     }
