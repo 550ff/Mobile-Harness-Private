@@ -50,12 +50,19 @@ internal fun parseOpenRouterUsage(payload: JSONObject): TokenUsageSnapshot? {
     val message = payload.optJSONObject("message")
     val usage = message?.optJSONObject("usage") ?: payload.optJSONObject("usage") ?: return null
     val promptDetails = usage.optJSONObject("prompt_tokens_details") ?: JSONObject()
-    val input = usage.optLong("input_tokens", usage.optLong("prompt_tokens", 0L)).coerceAtLeast(0L)
+    val rawInput = usage.optLong("input_tokens", usage.optLong("prompt_tokens", 0L)).coerceAtLeast(0L)
     val output = usage.optLong("output_tokens", usage.optLong("completion_tokens", 0L)).coerceAtLeast(0L)
     val cached = usage.optLong(
         "cache_read_input_tokens",
         usage.optLong("cached_tokens", promptDetails.optLong("cached_tokens", 0L)),
     ).coerceAtLeast(0L)
+    // OpenAI prompt_tokens includes cached_tokens; Anthropic input_tokens does not.
+    // Normalize to uncached input + cached input so totalTokens never double-counts.
+    val input = if (!usage.has("input_tokens") && usage.has("prompt_tokens")) {
+        (rawInput - cached).coerceAtLeast(0L)
+    } else {
+        rawInput
+    }
     val cacheWrite = usage.optLong(
         "cache_creation_input_tokens",
         usage.optLong("cache_write_tokens", 0L),
