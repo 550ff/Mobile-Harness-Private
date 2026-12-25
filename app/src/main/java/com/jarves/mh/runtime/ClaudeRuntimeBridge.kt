@@ -152,9 +152,15 @@ class ClaudeRuntimeBridge(
                     com.jarves.mh.model.ProviderProtocol.OPENAI_CHAT,
                     com.jarves.mh.model.ProviderProtocol.OPENAI_RESPONSES,
                 )) LocalFormatGateway(provider, secret).start() else null
-            openRouterGateway = if (
-                provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
-            ) OpenRouterRoutingGateway(provider, secret).start() else null
+            openRouterGateway = if (provider.kind == ProviderKind.LLM_ROUTER) {
+                // Keep one stable OpenRouter sticky-routing key for this project/model.
+                // Claude Code creates a separate HTTP request for each tool-loop turn;
+                // rotating the key per request would make the provider cache go cold.
+                val stickySessionId = stableOpenRouterSessionId(projectId, provider.model)
+                OpenRouterRoutingGateway(provider, secret, stickySessionId) { usage ->
+                    eventBus.tryEmit(RuntimeEvent.ProviderUsage(sessionId, usage))
+                }.start()
+            } else null
             val launch = RuntimeLaunchConfigBuilder.build(
                 provider,
                 authToken = secret,
