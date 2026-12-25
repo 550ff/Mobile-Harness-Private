@@ -32,6 +32,15 @@ enum class ProviderKind(
         fixedBaseUrl = true,
         fixedProtocol = true,
     ),
+    GROQ(
+        "Groq",
+        "Free developer tier · fast OpenAI-compatible inference",
+        ProviderProtocol.OPENAI_CHAT,
+        "https://api.groq.com/openai/v1",
+        "openai/gpt-oss-20b",
+        fixedBaseUrl = true,
+        fixedProtocol = true,
+    ),
     NVIDIA_NIM(
         "NVIDIA NIM",
         "OpenAI-compatible models hosted by NVIDIA",
@@ -88,6 +97,7 @@ val DEEPSEEK_HARNESS_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.LLM_ROUTER,
     ProviderKind.KIMI,
     ProviderKind.NVIDIA_NIM,
+    ProviderKind.GROQ,
     ProviderKind.CUSTOM,
 )
 
@@ -95,12 +105,13 @@ val DSH_PROTOCOL_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.KIMI,
     ProviderKind.OPENCODE_ZEN,
     ProviderKind.NVIDIA_NIM,
+    ProviderKind.GROQ,
     ProviderKind.CUSTOM,
 )
 
 fun defaultDshApiForProvider(kind: ProviderKind): String = when (kind) {
     ProviderKind.OPENCODE_ZEN -> "openai-responses"
-    ProviderKind.NVIDIA_NIM -> "openai-completions"
+    ProviderKind.NVIDIA_NIM, ProviderKind.GROQ -> "openai-completions"
     else -> "anthropic-messages"
 }
 
