@@ -1754,6 +1754,15 @@ private fun AgentProviderCard(
                     expanded = false,
                     onClick = onOpenModelSheet,
                 )
+            } else {
+                Text(
+                    stringResource(R.string.st_claude_setup_token_hint),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
 
                 Text(
                     "Background model (optional)",
@@ -1773,15 +1782,6 @@ private fun AgentProviderCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                 )
-            } else {
-                Text(
-                    stringResource(R.string.st_claude_setup_token_hint),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
-            }
 
             if (status != null) {
                 Column(modifier = Modifier.padding(start = 48.dp, end = 8.dp, bottom = 8.dp)) {
