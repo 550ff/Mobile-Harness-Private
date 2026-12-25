@@ -16,16 +16,16 @@ import androidx.core.view.WindowCompat
 // ═══════════════════════════════════════════════════════════════════════════════
 // BRAND COLORS — Core palette
 // ═══════════════════════════════════════════════════════════════════════════════
-val PocketOrange = Color(0xFFF28C52)
-val PocketOrangeDeep = Color(0xFFD97734)
-val PocketOrangeLight = Color(0xFFFFB88A)
-val PocketBlue = Color(0xFF8EA8FF)
-val PocketBlueLight = Color(0xFFB8CCFF)
-val PocketGreen = Color(0xFF69D69E)
-val PocketGreenLight = Color(0xFF9AEEB8)
-val PocketRed = Color(0xFFFF6B6B)
-val PocketPurple = Color(0xFFB8A8FF)
-val PocketYellow = Color(0xFFFFD93D)
+val PocketOrange = Color(0xFF8EA4FF)
+val PocketOrangeDeep = Color(0xFF667FE3)
+val PocketOrangeLight = Color(0xFFBCC8FF)
+val PocketBlue = Color(0xFF64D8C6)
+val PocketBlueLight = Color(0xFFA5EEE3)
+val PocketGreen = Color(0xFF75DDB8)
+val PocketGreenLight = Color(0xFFB0F0D5)
+val PocketRed = Color(0xFFFF718A)
+val PocketPurple = Color(0xFFC6A5FF)
+val PocketYellow = Color(0xFFF5C66B)
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SEMANTIC COLOR ROLES — Dark theme (primary)
@@ -33,93 +33,93 @@ val PocketYellow = Color(0xFFFFD93D)
 private val DarkColors = darkColorScheme(
     // Primary — Brand orange
     primary = PocketOrange,
-    onPrimary = Color(0xFF241107),
-    primaryContainer = Color(0xFF42281D),
-    onPrimaryContainer = Color(0xFFFFDDCC),
+    onPrimary = Color(0xFF10172A),
+    primaryContainer = Color(0xFF25345D),
+    onPrimaryContainer = Color(0xFFE1E8FF),
 
     // Secondary — Brand blue
     secondary = PocketBlue,
-    onSecondary = Color(0xFF001F58),
-    secondaryContainer = Color(0xFF1A2A5A),
-    onSecondaryContainer = Color(0xFFD6E4FF),
+    onSecondary = Color(0xFF082B2A),
+    secondaryContainer = Color(0xFF173C3B),
+    onSecondaryContainer = Color(0xFFD0F6F0),
 
     // Tertiary — Brand green
     tertiary = PocketGreen,
-    onTertiary = Color(0xFF00391E),
-    tertiaryContainer = Color(0xFF1A4A2D),
-    onTertiaryContainer = Color(0xFFB8F5CC),
+    onTertiary = Color(0xFF073B2B),
+    tertiaryContainer = Color(0xFF174936),
+    onTertiaryContainer = Color(0xFFC8F8E4),
 
     // Error
     error = PocketRed,
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFF5C1A1A),
-    onErrorContainer = Color(0xFFFFDADA),
+    errorContainer = Color(0xFF5A1D30),
+    onErrorContainer = Color(0xFFFFDCE5),
 
     // Background / Surface
-    background = Color(0xFF0A0D12),       // Deeper, richer background
-    onBackground = Color(0xFFE8EDF2),
-    surface = Color(0xFF11161D),          // Card/surface base
-    onSurface = Color(0xFFE8EDF2),
-    surfaceVariant = Color(0xFF181E27),   // Subtle variant
-    onSurfaceVariant = Color(0xFF9BA3AC),
-    surfaceContainer = Color(0xFF151B24), // Elevated surface
-    surfaceContainerLow = Color(0xFF131821),
-    surfaceContainerHigh = Color(0xFF1A212C),
-    surfaceContainerHighest = Color(0xFF1D2530),
+    background = Color(0xFF090F1A),       // Deeper, richer background
+    onBackground = Color(0xFFEAF0FA),
+    surface = Color(0xFF111A2A),          // Card/surface base
+    onSurface = Color(0xFFEAF0FA),
+    surfaceVariant = Color(0xFF19263A),   // Subtle variant
+    onSurfaceVariant = Color(0xFFA0AEC2),
+    surfaceContainer = Color(0xFF151F31), // Elevated surface
+    surfaceContainerLow = Color(0xFF101A2A),
+    surfaceContainerHigh = Color(0xFF1A2940),
+    surfaceContainerHighest = Color(0xFF20304A),
 
     // Outline
-    outline = Color(0xFF2E3744),
-    outlineVariant = Color(0xFF252C38),
+    outline = Color(0xFF34445E),
+    outlineVariant = Color(0xFF26354C),
 
     // Scrim / Shadow
     scrim = Color(0xFF000000),
-    inverseSurface = Color(0xFFE8EDF2),
-    inverseOnSurface = Color(0xFF11161D),
-    inversePrimary = Color(0xFFD97734),
+    inverseSurface = Color(0xFFEAF0FA),
+    inverseOnSurface = Color(0xFF111A2A),
+    inversePrimary = Color(0xFF667FE3),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SEMANTIC COLOR ROLES — Light theme
 // ═══════════════════════════════════════════════════════════════════════════════
 private val LightColors = lightColorScheme(
-    primary = Color(0xFFD85A20),
+    primary = Color(0xFF475FD8),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFE0D2),
-    onPrimaryContainer = Color(0xFF451A08),
+    primaryContainer = Color(0xFFE3E9FF),
+    onPrimaryContainer = Color(0xFF18234D),
 
-    secondary = Color(0xFF3366CC),
+    secondary = Color(0xFF087F78),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE8EEFF),
-    onSecondaryContainer = Color(0xFF001F58),
+    secondaryContainer = Color(0xFFDDF4F0),
+    onSecondaryContainer = Color(0xFF082B2A),
 
     tertiary = Color(0xFF1B8A5A),
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFD2F5DD),
-    onTertiaryContainer = Color(0xFF00391E),
+    onTertiaryContainer = Color(0xFF073B2B),
 
     error = Color(0xFFDC2626),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFE8E8),
-    onErrorContainer = Color(0xFF5C1A1A),
+    onErrorContainer = Color(0xFF5A1D30),
 
     background = Color(0xFFF7F9FC),
     onBackground = Color(0xFF1A1D21),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF1A1D21),
-    surfaceVariant = Color(0xFFEBEFF5),
-    onSurfaceVariant = Color(0xFF5A616A),
-    surfaceContainer = Color(0xFFF1F4F8),
-    surfaceContainerLow = Color(0xFFFAFCFF),
-    surfaceContainerHigh = Color(0xFFE8EEF4),
-    surfaceContainerHighest = Color(0xFFDDE4EC),
+    surfaceVariant = Color(0xFFE9EEF7),
+    onSurfaceVariant = Color(0xFF5E6B80),
+    surfaceContainer = Color(0xFFEEF2F8),
+    surfaceContainerLow = Color(0xFFF8FAFD),
+    surfaceContainerHigh = Color(0xFFE5EBF4),
+    surfaceContainerHighest = Color(0xFFD9E1ED),
 
-    outline = Color(0xFFC9D0D9),
-    outlineVariant = Color(0xFFD8DEE4),
+    outline = Color(0xFFC7D0DF),
+    outlineVariant = Color(0xFFD7DFEB),
 
     scrim = Color(0xFF000000),
     inverseSurface = Color(0xFF1A1D21),
     inverseOnSurface = Color(0xFFF7F9FC),
-    inversePrimary = Color(0xFFF28C52),
+    inversePrimary = Color(0xFF8EA4FF),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -242,10 +242,10 @@ val AppTypography = androidx.compose.material3.Typography(
 // ═══════════════════════════════════════════════════════════════════════════════
 val AppShapes = androidx.compose.material3.Shapes(
     extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
