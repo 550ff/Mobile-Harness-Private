@@ -190,12 +190,13 @@ Launch the application and follow the interactive setup wizard:
 
 ## Model Providers
 
-Forge Studio uses Claude Code's Anthropic-compatible API protocol. You can connect official endpoints or route requests through compatible translation proxies:
+Forge Studio uses Claude Code's Anthropic-compatible API protocol. You can connect official endpoints or route requests through compatible translation proxies: Groq is available as a ready-made OpenAI-compatible preset; its free developer allowance and model availability are controlled by Groq and can change.
 
 | Provider | Integration Type | Streaming | Tool Calling | Status | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Anthropic API** | Direct Key | Supported | Supported | `Recommended` | Primary supported backend |
 | **OpenRouter** | Gateway | Supported | Supported | `Supported` | Routes compatible models through one API key |
+| **Groq** | OpenAI-compatible API | Supported | Supported where model allows | `Free tier` | Fast inference; discover current supported models |
 | **DeepSeek** | Direct Key | Supported | Supported | `Supported` | Anthropic-compatible endpoint |
 | **Kimi** | Direct Key | Supported | Supported | `Supported` | Anthropic-compatible Moonshot endpoint |
 | **FreeLLMAPI** | Local Gateway | Compatible | Compatible | `Compatible` | Live Claude-compatible model catalog, routing, and optional prompt compression |
