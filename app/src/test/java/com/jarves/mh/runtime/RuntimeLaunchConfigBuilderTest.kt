@@ -75,9 +75,11 @@ class RuntimeLaunchConfigBuilderTest {
             ProviderProfile(ProviderKind.LLM_ROUTER),
             authToken = "temporary-openrouter-secret",
             localGatewayUrl = "http://127.0.0.1:23456",
+            localGatewayToken = "local-session-secret",
         )
 
         assertEquals("http://127.0.0.1:23456", config.environment["ANTHROPIC_BASE_URL"])
+        assertEquals("X-Forge-Gateway-Token: local-session-secret", config.environment["ANTHROPIC_CUSTOM_HEADERS"])
     }
 
     @Test
