@@ -1119,7 +1119,8 @@ class ClaudeRuntimeBridge(
         private const val MAX_DIFF_FILE_BYTES = 1_000_000L
         private const val DIFF_CONTEXT_LINES = 3
         private const val FOREGROUND_PROGRESS_MIN_INTERVAL_MS = 750L
-        private const val MAX_CONVERSATION_HISTORY_CHARACTERS = 160_000
+        // Keep recent conversational context; project files remain the durable source of truth.
+        private const val MAX_CONVERSATION_HISTORY_CHARACTERS = 64_000
         private val IGNORED_DIRECTORY_NAMES = setOf(
             ".claude",
             ".git",
