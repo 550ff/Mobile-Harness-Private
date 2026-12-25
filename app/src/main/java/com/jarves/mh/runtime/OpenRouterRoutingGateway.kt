@@ -82,7 +82,7 @@ internal class OpenRouterRoutingGateway(
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
-    val url: String = "http://127.0.0.1:\${server.localPort}"
+    val url: String = "http://127.0.0.1:${server.localPort}"
 
     fun start(): OpenRouterRoutingGateway = apply {
         Thread({ acceptLoop() }, "forge-openrouter-routing").apply { isDaemon = true; start() }
@@ -184,7 +184,7 @@ internal class OpenRouterRoutingGateway(
                         parseOpenRouterUsage(JSONObject(responseBody.decodeToString()))
                     }.getOrNull()
                     output.write(
-                        "HTTP/1.1 $code $reason\r\nContent-Type: $contentType\r\nContent-Length: \${responseBody.size}\r\nConnection: close\r\n\r\n".toByteArray(),
+                        "HTTP/1.1 $code $reason\r\nContent-Type: $contentType\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n".toByteArray(),
                     )
                     output.write(responseBody)
                     output.flush()
@@ -202,7 +202,7 @@ internal class OpenRouterRoutingGateway(
         val bytes = body.toByteArray()
         val reason = if (code in 200..299) "OK" else "Error"
         output.write(
-            "HTTP/1.1 $code $reason\r\nContent-Type: application/json\r\nContent-Length: \${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(),
+            "HTTP/1.1 $code $reason\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(),
         )
         output.write(bytes)
         output.flush()
