@@ -99,6 +99,23 @@ class RuntimeLaunchConfigBuilderTest {
     }
 
     @Test
+    fun optionalBackgroundModelAlsoAppliesToClaudeSubscription() {
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(
+                kind = ProviderKind.CLAUDE,
+                backgroundModel = "claude-haiku-4-5",
+            ),
+            authToken = "subscription-token",
+        )
+
+        assertEquals("subscription-token", config.environment["CLAUDE_CODE_OAUTH_TOKEN"])
+        assertEquals("claude-haiku-4-5", config.environment["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals("claude-haiku-4-5", config.environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
+        assertEquals("claude-haiku-4-5", config.environment["CLAUDE_CODE_SUBAGENT_MODEL"])
+        assertEquals("1", config.environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"])
+    }
+
+    @Test
     fun optionalBackgroundModelIsForcedForSubagentsWithoutChangingMainModel() {
         val config = RuntimeLaunchConfigBuilder.build(
             ProviderProfile(
