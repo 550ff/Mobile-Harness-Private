@@ -1,5 +1,6 @@
 package com.jarves.mh.runtime
 
+import android.util.Log
 import com.jarves.mh.model.ProviderProfile
 import com.jarves.mh.model.TokenUsageSnapshot
 import java.io.BufferedInputStream
@@ -133,6 +134,7 @@ internal class OpenRouterRoutingGateway(
         if (!isValidGatewayToken(headers["x-forge-gateway-token"], gatewayToken) &&
             !isValidGatewayToken(bearerToken, gatewayToken)
         ) {
+            Log.w("OpenRouterGateway", "event=request_rejected reason=invalid_session_credential")
             writeJson(output, 401, errorJson("Unauthorized local gateway request"))
             return
         }
@@ -178,6 +180,9 @@ internal class OpenRouterRoutingGateway(
                 connection.outputStream.use { it.write(routedBody) }
 
                 val code = connection.responseCode
+                if (code !in 200..299) {
+                    Log.w("OpenRouterGateway", "event=upstream_http_error status=$code path=$path")
+                }
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val contentType = connection.contentType ?: "application/json"
                 val reason = if (code in 200..299) "OK" else "Error"
@@ -219,7 +224,8 @@ internal class OpenRouterRoutingGateway(
                 connection.disconnect()
             }
         }.onFailure { error ->
-            writeJson(output, 502, errorJson(error.message ?: "OpenRouter request failed"))
+            Log.e("OpenRouterGateway", "event=upstream_transport_error error=${RuntimeDiagnostics.safeError(error)}")
+            writeJson(output, 502, errorJson("OpenRouter request failed"))
         }
     }
 
