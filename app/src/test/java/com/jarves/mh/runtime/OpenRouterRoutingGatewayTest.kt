@@ -82,9 +82,11 @@ class OpenRouterRoutingGatewayTest {
         val usage = parseOpenRouterUsage(event)
 
         assertNotNull(usage)
-        assertEquals(900L, usage!!.inputTokens)
+        // prompt_tokens is inclusive of cached_tokens for OpenAI-style usage.
+        assertEquals(300L, usage!!.inputTokens)
         assertEquals(120L, usage.outputTokens)
         assertEquals(600L, usage.cachedInputTokens)
+        assertEquals(1_020L, usage.totalTokens)
         assertNull(usage.costUsd)
     }
 
