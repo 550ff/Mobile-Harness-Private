@@ -27,6 +27,15 @@ class RuntimeDiagnosticsTest {
     }
 
     @Test
+    fun redactsGithubTokensAndJwtValues() {
+        val safe = RuntimeDiagnostics.redact(
+            "github_pat_1234567890abcdefghijkl eyJabcdefghijk.abcdefghijk.verylongsecretvalue",
+        )
+        assertFalse(safe.contains("github_pat_1234567890abcdefghijkl"))
+        assertFalse(safe.contains("verylongsecretvalue"))
+    }
+
+    @Test
     fun sessionTagIsShortAndStable() {
         assertTrue(RuntimeDiagnostics.sessionTag("12345678-90ab-cdef").length == 8)
         assertTrue(RuntimeDiagnostics.sessionTag("12345678-90ab-cdef") == "12345678")
