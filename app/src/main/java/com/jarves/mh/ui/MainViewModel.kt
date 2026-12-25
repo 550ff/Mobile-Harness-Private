@@ -2029,9 +2029,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(themeMode = mode) }
     }
 
-    fun setLanguage(code: String) {
-        preferences.languageCode = code
-        _state.update { it.copy(languageCode = code) }
+    fun setLanguage(@Suppress("UNUSED_PARAMETER") code: String) {
+        preferences.languageCode = "en"
+        preferences.initialLanguageSelected = true
+        _state.update { it.copy(languageCode = "en", initialLanguageSelected = true) }
     }
 
     fun finishInitialLanguageSetup() {
@@ -2048,8 +2049,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reopenInitialLanguageSetup() {
-        preferences.initialLanguageSelected = false
-        _state.update { it.copy(initialLanguageSelected = false) }
+        // Forge Studio ships an English-only interface; there is no language wizard to reopen.
+        preferences.initialLanguageSelected = true
+        preferences.languageCode = "en"
+        _state.update { it.copy(initialLanguageSelected = true, languageCode = "en") }
     }
 
     fun getSavedApiKey(kind: ProviderKind): String = vault.get(kind.name).orEmpty()
