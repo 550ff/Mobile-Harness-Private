@@ -13,6 +13,14 @@ import org.junit.Test
 
 class OpenRouterRoutingGatewayTest {
     @Test
+    fun localGatewayRejectsMissingOrIncorrectCredentials() {
+        assertTrue(isValidGatewayToken("session-secret", "session-secret"))
+        assertFalse(isValidGatewayToken(null, "session-secret"))
+        assertFalse(isValidGatewayToken("", "session-secret"))
+        assertFalse(isValidGatewayToken("another-app", "session-secret"))
+    }
+
+    @Test
     fun routingPolicyAndStickySessionAreAddedWithoutChangingTheRequest() {
         val source = JSONObject()
             .put("model", "anthropic/claude-sonnet-4.6")
