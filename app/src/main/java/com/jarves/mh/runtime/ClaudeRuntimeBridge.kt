@@ -463,7 +463,7 @@ class ClaudeRuntimeBridge(
                         .ifBlank { command.orEmpty() }
                         .ifBlank { "$toolName running in project" }
 
-                    Log.i("ClaudeBridge", "event=tool_permission_auto_approved session=${RuntimeDiagnostics.sessionTag(request.sessionId)} tool=$toolName path_count=${paths.size}")
+                    Log.i("ClaudeBridge", "event=tool_permission_auto_approved session=${RuntimeDiagnostics.sessionTag(sessionId)} tool=$toolName path_count=${paths.size}")
                     val response = File(file.parentFile, "$approvalId.response")
                     response.writeText("allow")
 
