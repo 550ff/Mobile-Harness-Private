@@ -35,8 +35,10 @@ class AppPreferences(private val context: Context) {
         set(value) { preferences.edit().putBoolean("background_setup_complete", value).apply() }
 
     var initialLanguageSelected: Boolean
-        get() = preferences.getBoolean("initial_language_selected", onboardingComplete || runtimeSetupComplete)
-        set(value) { preferences.edit().putBoolean("initial_language_selected", value).apply() }
+        get() = true
+        set(@Suppress("UNUSED_PARAMETER") value) {
+            preferences.edit().putBoolean("initial_language_selected", true).apply()
+        }
 
     /** Coding agent engine the user picked during setup. Absent = pre-agent-choice install → Claude. */
     var agentKind: String
@@ -115,8 +117,8 @@ class AppPreferences(private val context: Context) {
         set(value) { preferences.edit().putString("theme_mode", value).apply() }
 
     var languageCode: String
-        get() = preferences.getString("language_code", "system") ?: "system"
-        set(value) { preferences.edit().putString("language_code", value).apply() }
+        get() = "en"
+        set(@Suppress("UNUSED_PARAMETER") value) { preferences.edit().putString("language_code", "en").apply() }
 
     var legacySeededCredentialRemoved: Boolean
         get() = preferences.getBoolean("legacy_seeded_credential_removed", false)
