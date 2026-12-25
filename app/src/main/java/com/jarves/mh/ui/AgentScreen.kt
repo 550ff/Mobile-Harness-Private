@@ -1017,7 +1017,6 @@ fun AgentScreen(
                         dshApi = dshApi,
                         openRouterProviderOrder = openRouterProviderOrder,
                         openRouterAllowFallbacks = openRouterAllowFallbacks,
-                backgroundModel = backgroundModel,
                         apiKey = apiKey,
                         models = models,
                         isDiscovering = isDiscovering,
@@ -1120,7 +1119,7 @@ fun AgentScreen(
                                     dshApi = dshApi,
                                     openRouterProviderOrder = openRouterProviderOrder,
                                     openRouterAllowFallbacks = openRouterAllowFallbacks,
-                backgroundModel = backgroundModel,
+                                    backgroundModel = backgroundModel,
                                 )
                                 if (kind == ProviderKind.CLAUDE) {
                                     onSaveProvider(profile, apiKey.trim())
