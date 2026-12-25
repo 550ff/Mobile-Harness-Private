@@ -99,6 +99,44 @@ class RuntimeLaunchConfigBuilderTest {
     }
 
     @Test
+    fun optionalBackgroundModelIsForcedForSubagentsWithoutChangingMainModel() {
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(
+                kind = ProviderKind.LLM_ROUTER,
+                baseUrl = "https://openrouter.ai/api/v1",
+                model = "anthropic/claude-sonnet-4.6",
+                backgroundModel = "anthropic/claude-haiku-4.5",
+            ),
+            authToken = "test-key",
+            localGatewayUrl = "http://127.0.0.1:23456",
+        )
+
+        assertEquals("anthropic/claude-sonnet-4.6", config.environment["ANTHROPIC_MODEL"])
+        assertEquals("anthropic/claude-sonnet-4.6", config.environment["ANTHROPIC_DEFAULT_SONNET_MODEL"])
+        assertEquals("anthropic/claude-haiku-4.5", config.environment["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals("anthropic/claude-haiku-4.5", config.environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
+        assertEquals("anthropic/claude-haiku-4.5", config.environment["CLAUDE_CODE_SUBAGENT_MODEL"])
+        assertEquals("1", config.environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"])
+    }
+
+    @Test
+    fun noBackgroundModelDoesNotForceAnyModelOverride() {
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(
+                kind = ProviderKind.CUSTOM,
+                baseUrl = "https://gateway.example",
+                model = "main-model",
+            ),
+            authToken = "test-key",
+        )
+
+        assertEquals("main-model", config.environment["ANTHROPIC_MODEL"])
+        assertEquals("main-model", config.environment["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals("main-model", config.environment["CLAUDE_CODE_SUBAGENT_MODEL"])
+        assertFalse(config.environment.containsKey("CLAUDE_CODE_SUBAGENT_MODEL_FORCE"))
+    }
+
+    @Test
     fun nvidiaNimUsesOpenAiCompatibilityGateway() {
         val profile = ProviderProfile(ProviderKind.NVIDIA_NIM)
         val config = RuntimeLaunchConfigBuilder.build(
