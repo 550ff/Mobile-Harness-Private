@@ -295,10 +295,42 @@ data class ToolRequest(
     val risk: RiskLevel,
 )
 
+data class TokenUsageSnapshot(
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val cachedInputTokens: Long = 0L,
+    val cacheWriteInputTokens: Long = 0L,
+    val costUsd: Double? = null,
+    val model: String = "",
+) {
+    val totalTokens: Long get() = inputTokens + outputTokens + cachedInputTokens + cacheWriteInputTokens
+    val hasUsage: Boolean get() = totalTokens > 0L || costUsd != null
+
+    operator fun plus(other: TokenUsageSnapshot): TokenUsageSnapshot = TokenUsageSnapshot(
+        inputTokens = inputTokens + other.inputTokens,
+        outputTokens = outputTokens + other.outputTokens,
+        cachedInputTokens = cachedInputTokens + other.cachedInputTokens,
+        cacheWriteInputTokens = cacheWriteInputTokens + other.cacheWriteInputTokens,
+        costUsd = if (costUsd != null && other.costUsd != null) costUsd + other.costUsd else null,
+        model = other.model.ifBlank { model },
+    )
+
+    /** SSE usage snapshots are cumulative within one HTTP request; keep the newest maximum. */
+    fun mergeSnapshot(other: TokenUsageSnapshot): TokenUsageSnapshot = TokenUsageSnapshot(
+        inputTokens = maxOf(inputTokens, other.inputTokens),
+        outputTokens = maxOf(outputTokens, other.outputTokens),
+        cachedInputTokens = maxOf(cachedInputTokens, other.cachedInputTokens),
+        cacheWriteInputTokens = maxOf(cacheWriteInputTokens, other.cacheWriteInputTokens),
+        costUsd = listOfNotNull(costUsd, other.costUsd).maxOrNull(),
+        model = other.model.ifBlank { model },
+    )
+}
+
 sealed interface RuntimeEvent {
     val sessionId: String
 
     data class SessionStarted(override val sessionId: String) : RuntimeEvent
+    data class ProviderUsage(override val sessionId: String, val usage: TokenUsageSnapshot) : RuntimeEvent
     data class AssistantDelta(override val sessionId: String, val text: String) : RuntimeEvent
     data class ReasoningProgress(override val sessionId: String, val estimatedTokens: Int) : RuntimeEvent
     data class ReasoningSummary(
