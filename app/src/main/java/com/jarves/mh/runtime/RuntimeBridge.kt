@@ -147,6 +147,19 @@ object RuntimeLaunchConfigBuilder {
                 environment["ANTHROPIC_CUSTOM_HEADERS"] =
                     "X-FreeLLM-Compress: standard\nX-FreeLLM-Task-Type: code"
             }
+
+            // An explicitly configured economy model is used for Claude Code
+            // subagents and its Explore/Plan (Opus-alias) helpers. The main
+            // ANTHROPIC_MODEL and default Sonnet model remain untouched.
+            val backgroundModel = profile.backgroundModel.trim()
+            if (backgroundModel.isNotEmpty()) {
+                environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = backgroundModel
+                environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = backgroundModel
+                environment["ANTHROPIC_SMALL_MODEL"] = backgroundModel
+                environment["ANTHROPIC_FAST_MODEL"] = backgroundModel
+                environment["CLAUDE_CODE_SUBAGENT_MODEL"] = backgroundModel
+                environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"] = "1"
+            }
         }
         return RuntimeLaunchConfig(
             executable = "/usr/local/bin/claude",
