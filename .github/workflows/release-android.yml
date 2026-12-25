@@ -87,6 +87,7 @@ jobs:
             echo "::error::Signing certificate does not match MH_UPLOAD_CERT_SHA256."
             exit 1
           }
+          printf '%s\n' "$EXPECTED_CERT" > "$RUNNER_TEMP/release-signing-cert.sha256"
           {
             echo "MH_UPLOAD_STORE_FILE=$KEYSTORE"
             echo "MH_UPLOAD_STORE_PASSWORD=$MH_UPLOAD_STORE_PASSWORD"
