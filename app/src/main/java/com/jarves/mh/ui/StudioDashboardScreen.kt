@@ -155,7 +155,7 @@ fun StudioDashboardScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text("WORKSPACE READY", fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                            Text("\${state.projects.size} projects · \${state.installedDevStacks.size} toolchains", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                            Text("${state.projects.size} projects · ${state.installedDevStacks.size} toolchains", fontSize = 12.sp, color = colors.onSurfaceVariant)
                         }
                     }
                     Text("Build. Run. Ship.", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.onPrimaryContainer)
@@ -254,13 +254,14 @@ fun StudioDashboardScreen(
                             Text(state.provider.kind.title + " · " + state.provider.model, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    state.lastTaskUsage?.let { usage ->
-                        val totalInput = usage.inputTokens + usage.cachedInputTokens + usage.cacheWriteInputTokens
-                        val cachePercent = if (totalInput > 0) (usage.cachedInputTokens * 100 / totalInput).toInt() else 0
+                    val usage = state.activeTaskUsage.takeIf { state.isRunning && it.hasUsage } ?: state.lastTaskUsage
+                    usage?.let {
+                        val totalInput = it.inputTokens + it.cachedInputTokens + it.cacheWriteInputTokens
+                        val cachePercent = if (totalInput > 0) (it.cachedInputTokens * 100 / totalInput).toInt() else 0
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            UsageMetric("LAST TASK", "\${usage.inputTokens + usage.outputTokens + usage.cachedInputTokens} tokens")
+                            UsageMetric(if (state.isRunning) "LIVE TASK" else "LAST TASK", "${it.totalTokens} tokens")
                             UsageMetric("CACHE READ", "$cachePercent%")
-                            UsageMetric("COST", usage.costUsd?.let { String.format(Locale.US, "$%.4f", it) } ?: "Not reported")
+                            UsageMetric("COST", it.costUsd?.let { value -> String.format(Locale.US, "$%.4f", value) } ?: "Not reported")
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
