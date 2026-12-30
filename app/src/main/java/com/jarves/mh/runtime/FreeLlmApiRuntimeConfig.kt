@@ -3,8 +3,18 @@ package com.jarves.mh.runtime
 internal object FreeLlmApiRuntimeConfig {
     const val PINNED_COMMIT = "ca0a2741bad71fe6ca8b4f0e09ae6b918937d2fe"
     const val API_URL = "http://127.0.0.1:3001"
+    const val HEALTH_PATH = "/api/ping"
     const val SQLITE_OVERRIDE = "FREEAPI_USE_NODE_SQLITE"
     const val ENCRYPTION_KEY_STORAGE_ID = "freellmapi_server_encryption_key"
+    const val UNIFIED_KEY_PREFIX = "freellmapi-"
+    const val DB_RELATIVE_PATH = "freellmapi/data/freeapi.db"
+    const val DEFAULT_MODEL_ALIAS = "claude-sonnet-4-5"
+    const val DEFAULT_BACKGROUND_MODEL_ALIAS = "claude-haiku-4-5"
+
+    fun isValidUnifiedKey(key: String?): Boolean {
+        val trimmed = key?.trim().orEmpty()
+        return trimmed.startsWith(UNIFIED_KEY_PREFIX) && trimmed.length >= 20
+    }
 
     fun serverEnvironment(encryptionKey: String): Map<String, String> {
         require(encryptionKey.matches(Regex("[0-9a-fA-F]{64}"))) {

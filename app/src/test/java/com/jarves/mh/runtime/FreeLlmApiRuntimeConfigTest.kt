@@ -35,4 +35,13 @@ class FreeLlmApiRuntimeConfigTest {
             FreeLlmApiRuntimeConfig.serverEnvironment("not-a-valid-key")
         }
     }
+
+    @Test
+    fun validatesUnifiedApiKeyFormat() {
+        assertTrue(FreeLlmApiRuntimeConfig.isValidUnifiedKey("freellmapi-" + "a".repeat(48)))
+        assertFalse(FreeLlmApiRuntimeConfig.isValidUnifiedKey(null))
+        assertFalse(FreeLlmApiRuntimeConfig.isValidUnifiedKey(""))
+        assertFalse(FreeLlmApiRuntimeConfig.isValidUnifiedKey("sk-12345678901234567890"))
+        assertFalse(FreeLlmApiRuntimeConfig.isValidUnifiedKey("freellmapi-short"))
+    }
 }
