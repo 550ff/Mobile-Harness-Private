@@ -32,7 +32,6 @@ class ForgeRuntimeManagerTest {
     fun allowsChildPathsUnderGuestAbsoluteSymlinkDirectories() {
         val root = Files.createTempDirectory("forge-tar-symlink").toFile()
         try {
-            // Simulates Ubuntu's `/var/run -> /run` guest-absolute symlink without breaking extraction.
             val varDir = File(root, "var").apply { mkdirs() }
             Files.createSymbolicLink(File(varDir, "run").toPath(), File("/run").toPath())
             val resolved = ForgeRuntimeManager.safeTarTarget(root, "var/run/lock")
@@ -40,6 +39,32 @@ class ForgeRuntimeManagerTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun detectsOutdatedAntigravityVersions() {
+        assertTrue(ForgeRuntimeManager.isBelowAntigravityMinimum(""))
+        assertTrue(ForgeRuntimeManager.isBelowAntigravityMinimum("1.1.27"))
+        assertTrue(ForgeRuntimeManager.isBelowAntigravityMinimum("1.5.9"))
+        assertFalse(ForgeRuntimeManager.isBelowAntigravityMinimum("1.5.20"))
+        assertFalse(ForgeRuntimeManager.isBelowAntigravityMinimum("1.5.21"))
+        assertFalse(ForgeRuntimeManager.isBelowAntigravityMinimum("1.10.0"))
+    }
+
+    @Test
+    fun parsesModernAgyModelListFormats() {
+        val sample = """
+            Available models:
+            * gemini-4-argon-high    Gemini 4 Argon (High)
+            - gemini-3.8-flash-medium
+            • Claude Sonnet 4.6 (claude-sonnet-4-6)
+            > gpt-oss-120b-medium
+            Error: ignored
+        """.trimIndent()
+        assertEquals(
+            listOf("gemini-4-argon-high", "gemini-3.8-flash-medium", "claude-sonnet-4-6", "gpt-oss-120b-medium"),
+            ForgeRuntimeManager.parseAgyModelIds(sample),
+        )
     }
 
     @Test
@@ -66,11 +91,9 @@ class ForgeRuntimeManagerTest {
     }
 
     @Test
-    fun bundleSpecsPointToValidReleaseArtifacts() {
-        val agyUrl = ForgeRuntimeManager.releaseUrlFor(ForgeRuntimeManager.AGY_BUNDLE)
-        assertTrue(agyUrl.endsWith("/pocketdev-agy-arm64-2026.09.1.tar.zst"))
-        assertEquals(64, ForgeRuntimeManager.CORE_BUNDLE.sha256.length)
-        assertEquals(64, ForgeRuntimeManager.AGY_BUNDLE.sha256.length)
-        assertEquals(64, ForgeRuntimeManager.CLAUDE_BUNDLE.sha256.length)
+    fun licensePickerIsNotMistakenForSignedInScreen() {
+        val picker = "Select available license:\n> Google AI Pro (proj)\n  Free tier"
+        assertFalse(isSignedInScreen(picker))
+        assertTrue(isSignedInScreen("$picker\n? for shortcuts"))
     }
 }

@@ -25,10 +25,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarves.mh.ui.AppStrings
+import com.jarves.mh.ui.ForgeAppShell
 import com.jarves.mh.ui.ForgeStartupScreen
 import com.jarves.mh.ui.LocaleHelper
 import com.jarves.mh.ui.MainViewModel
-import com.jarves.mh.ui.PocketDevApp
 import com.jarves.mh.ui.theme.PocketTheme
 import com.jarves.mh.update.AppUpdateScheduler
 import com.jarves.mh.update.EXTRA_FORCE_APP_UPDATE_CHECK
@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                         label = "forge-root",
                     ) { ready ->
                         if (ready) {
-                            PocketDevApp(vm)
+                            ForgeAppShell(vm)
                         } else {
                             ForgeStartupScreen(
                                 viewModel = vm,

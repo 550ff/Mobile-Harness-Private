@@ -47,9 +47,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * iOS-inspired minimal startup & parallel setup screen:
- * Big letters, ultra-few words, tactile depth cards, keep-screen-on safety,
- * and automatic MainViewModel synchronization once installed.
+ * First-launch iOS-style setup & splash:
+ * - Zero legacy screens.
+ * - Big bold typography, minimal words, pure OLED black depth.
+ * - Installs Core + official Antigravity CLI 1.5.20 (or Claude runner for FreeLLMAPI) in parallel.
  */
 @Composable
 internal fun ForgeStartupScreen(
@@ -70,7 +71,6 @@ internal fun ForgeStartupScreen(
         install.phase == ForgeInstallPhase.EXTRACTING ||
         install.phase == ForgeInstallPhase.DONE
 
-    // Keep screen awake during setup download/extract so Android doesn't throttle I/O.
     DisposableEffect(isWorking) {
         view.keepScreenOn = isWorking
         onDispose { view.keepScreenOn = false }
@@ -80,7 +80,7 @@ internal fun ForgeStartupScreen(
         val status = withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
         inspected = true
         if (status.coreReady) {
-            delay(360L)
+            delay(300L)
             AppPreferences(context).apply {
                 initialLanguageSelected = true
                 backgroundSetupComplete = true
@@ -105,11 +105,10 @@ internal fun ForgeStartupScreen(
                     runtimeSetupComplete = true
                     onboardingComplete = true
                 }
-                // Sync MainViewModel with newly extracted runtime & agent markers.
                 viewModel.retryStartup()
                 viewModel.selectAgent(target)
                 viewModel.skipOnboarding()
-                delay(240L)
+                delay(220L)
                 onReady()
             }.onFailure { err ->
                 localError = err.message?.take(120) ?: "Setup failed"
@@ -134,12 +133,12 @@ internal fun ForgeStartupScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(22.dp),
                         ) {
-                            ForgeOrbEmblem(size = 124.dp, pulse = true)
+                            ForgeOrbEmblem(size = 128.dp, pulse = true)
                             Text(
                                 "Forge",
-                                fontSize = 36.sp,
+                                fontSize = 38.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.8).sp,
+                                letterSpacing = (-0.9).sp,
                                 color = Color.White,
                             )
                         }
@@ -157,19 +156,19 @@ internal fun ForgeStartupScreen(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(32.dp),
+                            verticalArrangement = Arrangement.spacedBy(34.dp),
                         ) {
                             RadialProgressOrb(
                                 progress = install.fraction,
                                 stageLabel = install.stageLabel.ifBlank { "SYNC" },
                                 indeterminate = install.phase == ForgeInstallPhase.EXTRACTING,
-                                size = 220.dp,
+                                size = 228.dp,
                             )
                             DepthCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 22.dp,
+                                cornerRadius = 24.dp,
                                 elevated = true,
-                                contentPadding = 20.dp,
+                                contentPadding = 22.dp,
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -209,18 +208,18 @@ internal fun ForgeStartupScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Spacer(Modifier.weight(0.55f))
-                        ForgeOrbEmblem(size = 108.dp, pulse = true)
+                        ForgeOrbEmblem(size = 110.dp, pulse = true)
                         Spacer(Modifier.height(22.dp))
                         Text(
                             "Forge",
-                            fontSize = 44.sp,
+                            fontSize = 46.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-1.2).sp,
+                            letterSpacing = (-1.3).sp,
                             color = Color.White,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Local AI Studio",
+                            "Local AI",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF8E8E93),
@@ -234,16 +233,16 @@ internal fun ForgeStartupScreen(
                         ) {
                             BigEngineCard(
                                 title = "AGY",
-                                tag = "Google",
-                                size = "114 MB",
+                                tag = "v1.5.20",
+                                size = "159 MB",
                                 selected = selectedAgent == AgentKind.ANTIGRAVITY,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedAgent = AgentKind.ANTIGRAVITY },
                             )
                             BigEngineCard(
-                                title = "Free",
+                                title = "FreeLLM",
                                 tag = "Local",
-                                size = "189 MB",
+                                size = "180 MB",
                                 selected = selectedAgent == AgentKind.CLAUDE_CODE,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedAgent = AgentKind.CLAUDE_CODE },
@@ -256,7 +255,7 @@ internal fun ForgeStartupScreen(
                         if (!errorText.isNullOrBlank()) {
                             DepthCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 16.dp,
+                                cornerRadius = 18.dp,
                                 contentPadding = 14.dp,
                                 highlighted = true,
                             ) {
@@ -264,7 +263,7 @@ internal fun ForgeStartupScreen(
                                     errorText,
                                     fontSize = 13.sp,
                                     color = Color.White,
-                                    maxLines = 2,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
@@ -276,7 +275,7 @@ internal fun ForgeStartupScreen(
                         IosPrimaryPill(
                             label = if (errorText != null) "Try Again" else "Start",
                             modifier = Modifier.fillMaxWidth(),
-                            height = 58.dp,
+                            height = 60.dp,
                             onClick = { startSetup() },
                         )
 
@@ -306,8 +305,8 @@ private fun BigEngineCard(
     onClick: () -> Unit,
 ) {
     DepthCard(
-        modifier = modifier.height(142.dp),
-        cornerRadius = 24.dp,
+        modifier = modifier.height(148.dp),
+        cornerRadius = 26.dp,
         elevated = true,
         highlighted = selected,
         contentPadding = 18.dp,
@@ -329,7 +328,7 @@ private fun BigEngineCard(
         Spacer(Modifier.weight(1f))
         Text(
             title,
-            fontSize = 26.sp,
+            fontSize = 25.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.6).sp,
             color = if (selected) Color.White else Color(0xFFAEAEB2),

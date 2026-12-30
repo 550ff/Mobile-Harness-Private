@@ -14,10 +14,12 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -47,6 +49,8 @@ internal data class ForgeInstallSnapshot(
 internal data class ForgeRuntimeState(
     val coreReady: Boolean = false,
     val agyReady: Boolean = false,
+    val agyVersion: String = "",
+    val agyUpdateNeeded: Boolean = false,
     val claudeReady: Boolean = false,
     val dshReady: Boolean = false,
     val freeStorageBytes: Long = 0L,
@@ -54,11 +58,11 @@ internal data class ForgeRuntimeState(
 
 /**
  * High-speed runtime & agent installer:
- * - Downloads Core + Agent bundles in parallel with 256 KB buffered HTTP Range resume.
+ * - Installs official Antigravity CLI 1.5.20 directly (fixes old 1.1.27 chat failures).
+ * - Downloads Core + Agent bundles in parallel with 256 KB HTTP Range resume.
  * - Verifies SHA-256 / SHA-512 checksums.
- * - Falls back directly to Google's official Antigravity ARM64 tarball if GitHub bundle fails.
- * - Uses lexical path validation so Ubuntu guest-absolute symlinks never break extraction.
- * - Writes markers fully compatible with [RuntimeInstaller].
+ * - Lexical path validation permits Ubuntu guest-absolute symlinks safely.
+ * - Provides direct `agy models` sync & universal parser for Google AI Pro / newer models.
  */
 internal object ForgeRuntimeManager {
     private const val RELEASE_BASE =
@@ -66,11 +70,14 @@ internal object ForgeRuntimeManager {
     private const val ROOTFS_VERSION = "ubuntu-20.04.5-arm64"
     private const val CORE_TOOLS_VERSION = "core-bundle-2026.09.5"
     private const val LEGACY_CORE_TOOLS_VERSION = "core-bundle-2026.09.4"
-    private const val AGY_VERSION = "1.1.27"
+
+    const val AGY_MINIMUM_VERSION = "1.5.20"
     private const val AGY_OFFICIAL_URL =
-        "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.1.27-5211191891591168/linux-arm/cli_linux_arm64.tar.gz"
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.20-6722198040346624/linux-arm/cli_linux_arm64.tar.gz"
     private const val AGY_OFFICIAL_SHA512 =
-        "ed45f6930785aa4b42f14e07ace1c9d91a94fb76e760f54acbd7d3d3951e1f957fd456a0dae2a3124dd9a3b689bf7afb7c9303a3e4ba95037fc10063424d9bf9"
+        "03b1ead36217ab57eb10ab7ddeb2957133da12011b8b579786419a35c51a94757a66240af2cbd0e6de20a29020f9c8447d46baf8e812330f3f351e247f3755df"
+    const val AGY_OFFICIAL_BYTES = 94_461_381L
+
     private const val CLAUDE_VERSION = "2.1.316"
     private const val DSH_VERSION = "2026.09.1"
 
@@ -82,12 +89,12 @@ internal object ForgeRuntimeManager {
         sizeBytes = 72_185_773L,
     )
 
-    val AGY_BUNDLE = ForgeBundleSpec(
+    val AGY_SPEC = ForgeBundleSpec(
         id = "agy",
         label = "AGY",
-        fileName = "pocketdev-agy-arm64-2026.09.1.tar.zst",
-        sha256 = "a659ab9188956fc4721ca86fb21b5118e0e489f47a5e02ae6b4f2fb423659d78",
-        sizeBytes = 41_870_025L,
+        fileName = "antigravity-$AGY_MINIMUM_VERSION-linux-arm64.tar.gz",
+        sha256 = "",
+        sizeBytes = AGY_OFFICIAL_BYTES,
     )
 
     val CLAUDE_BUNDLE = ForgeBundleSpec(
@@ -119,6 +126,36 @@ internal object ForgeRuntimeManager {
         return "$base/${bundle.fileName}"
     }
 
+    internal fun isBelowAntigravityMinimum(version: String): Boolean {
+        val trimmed = version.trim()
+        if (trimmed.isEmpty()) return true
+        fun parts(value: String) = Regex("\\d+").findAll(value).mapNotNull { it.value.toIntOrNull() }.toList()
+        val minParts = parts(AGY_MINIMUM_VERSION)
+        val curParts = parts(trimmed)
+        if (curParts.isEmpty()) return true
+        repeat(maxOf(minParts.size, curParts.size)) { i ->
+            val cmp = minParts.getOrElse(i) { 0 }.compareTo(curParts.getOrElse(i) { 0 })
+            if (cmp != 0) return cmp > 0
+        }
+        return false
+    }
+
+    internal fun parseAgyModelIds(output: String): List<String> {
+        val idPattern = Regex("[a-z0-9][a-z0-9._-]*[a-z0-9]")
+        val parenPattern = Regex("\\(([a-z0-9][a-z0-9._-]*[a-z0-9])\\)")
+        return output.lineSequence()
+            .map { it.trim().trimStart('*', '-', '•', '>', '·', ' ', '\t').trim() }
+            .filter { it.isNotEmpty() && !it.endsWith(":") && !it.startsWith("error", ignoreCase = true) }
+            .mapNotNull { line ->
+                parenPattern.find(line)?.groupValues?.get(1)?.takeIf { it.contains('-') }
+                    ?: line.split(Regex("\\s+"), limit = 2).first().takeIf { tok ->
+                        idPattern.matches(tok) && tok.contains('-')
+                    }
+            }
+            .distinct()
+            .toList()
+    }
+
     fun inspect(context: Context): ForgeRuntimeState {
         val filesDir = context.filesDir
         val rootfs = File(filesDir, "runtime/ubuntu")
@@ -134,9 +171,10 @@ internal object ForgeRuntimeManager {
             (coreTools in setOf(CORE_TOOLS_VERSION, LEGACY_CORE_TOOLS_VERSION) ||
                 legacyTools == "node-v24.19.0-python3-v1")
 
-        val agyOk = coreOk &&
-            File(rootfs, "root/.local/bin/agy").canExecute() &&
-            !File(rootfs, ".pocket-agy-version").readTextSafe().isNullOrBlank()
+        val installedAgyVer = File(rootfs, ".pocket-agy-version").readTextSafe().orEmpty()
+        val agyBinaryOk = coreOk && File(rootfs, "root/.local/bin/agy").canExecute()
+        val agyNeedsUpgrade = agyBinaryOk && isBelowAntigravityMinimum(installedAgyVer)
+        val agyOk = agyBinaryOk && !agyNeedsUpgrade
 
         val claudeOk = coreOk &&
             File(rootfs, "usr/local/bin/claude").canExecute() &&
@@ -150,6 +188,8 @@ internal object ForgeRuntimeManager {
         return ForgeRuntimeState(
             coreReady = coreOk,
             agyReady = agyOk,
+            agyVersion = installedAgyVer,
+            agyUpdateNeeded = agyNeedsUpgrade,
             claudeReady = claudeOk,
             dshReady = dshOk,
             freeStorageBytes = freeBytes,
@@ -162,10 +202,6 @@ internal object ForgeRuntimeManager {
         }
     }
 
-    /**
-     * Installs Core (if needed) and the selected coding agent using parallel download streams
-     * with atomic progress aggregation, then extracts sequentially into the PRoot rootfs.
-     */
     suspend fun setupCoreAndAgent(
         context: Context,
         agent: AgentKind,
@@ -177,12 +213,11 @@ internal object ForgeRuntimeManager {
         val runtimeDir = File(appContext.filesDir, "runtime").apply { mkdirs() }
         val rootfs = File(runtimeDir, "ubuntu")
         val downloads = File(appContext.cacheDir, "runtime-downloads").apply { mkdirs() }
-
         val targetId = agent.stableId
         try {
             val current = inspect(appContext)
             val needCore = !current.coreReady
-            val agentBundle = bundleFor(agent)
+            val agentBundle = specFor(agent)
             val needAgent = !isAgentReady(current, agent)
 
             if (!needCore && !needAgent) {
@@ -218,7 +253,7 @@ internal object ForgeRuntimeManager {
 
             emitDownload(if (needCore && needAgent) "SYNC" else if (needCore) "CORE" else agentBundle.label)
 
-            val (coreArchive, agentDownload) = coroutineScope {
+            val (coreArchive, agentFile) = coroutineScope {
                 val coreJob = if (needCore) {
                     async {
                         obtainBundle(appContext, CORE_BUNDLE, downloads) { p ->
@@ -232,10 +267,18 @@ internal object ForgeRuntimeManager {
                 }
                 val agentJob = if (needAgent) {
                     async {
-                        obtainAgentDownload(appContext, agent, agentBundle, downloads) { p ->
-                            agentDownloaded.set(p.downloadedBytes)
-                            agentSpeed.set(p.bytesPerSecond)
-                            emitDownload(if (needCore) "SYNC" else agentBundle.label)
+                        if (agent == AgentKind.ANTIGRAVITY) {
+                            downloadOfficialAgy(downloads) { p ->
+                                agentDownloaded.set(p.downloadedBytes)
+                                agentSpeed.set(p.bytesPerSecond)
+                                emitDownload(if (needCore) "SYNC" else "AGY")
+                            }
+                        } else {
+                            obtainBundle(appContext, agentBundle, downloads) { p ->
+                                agentDownloaded.set(p.downloadedBytes)
+                                agentSpeed.set(p.bytesPerSecond)
+                                emitDownload(if (needCore) "SYNC" else agentBundle.label)
+                            }
                         }
                     }
                 } else {
@@ -248,7 +291,7 @@ internal object ForgeRuntimeManager {
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.EXTRACTING,
                     activeTarget = targetId,
-                    stageLabel = "UNPACK",
+                    stageLabel = "CORE",
                     fraction = 0.84f,
                     downloadedBytes = totalBytes,
                     totalBytes = totalBytes,
@@ -278,7 +321,7 @@ internal object ForgeRuntimeManager {
                 if (coreArchive.parentFile == downloads) coreArchive.delete()
             }
 
-            if (agentDownload != null) {
+            if (agentFile != null) {
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.EXTRACTING,
                     activeTarget = targetId,
@@ -287,12 +330,12 @@ internal object ForgeRuntimeManager {
                     downloadedBytes = totalBytes,
                     totalBytes = totalBytes,
                 )
-                if (agentDownload.isOfficialAgyTarGz) {
-                    extractOfficialAgyTarGz(agentDownload.file, rootfs)
+                if (agent == AgentKind.ANTIGRAVITY) {
+                    extractOfficialAgyTarGz(agentFile, rootfs)
                 } else {
-                    installAgentFromArchive(agent, agentDownload.file, rootfs)
+                    installAgentFromArchive(agent, agentFile, rootfs)
                 }
-                if (agentDownload.file.parentFile == downloads) agentDownload.file.delete()
+                if (agentFile.parentFile == downloads) agentFile.delete()
             }
 
             writeResolver(rootfs)
@@ -324,7 +367,6 @@ internal object ForgeRuntimeManager {
         }
     }
 
-    /** Installs a single agent directly (safe for online APKs — never fails on missing asset). */
     suspend fun installSingleAgent(
         context: Context,
         agent: AgentKind,
@@ -339,7 +381,7 @@ internal object ForgeRuntimeManager {
         }
         val rootfs = File(appContext.filesDir, "runtime/ubuntu")
         val downloads = File(appContext.cacheDir, "runtime-downloads").apply { mkdirs() }
-        val bundle = bundleFor(agent)
+        val spec = specFor(agent)
         val targetId = agent.stableId
         try {
             if (isAgentReady(preCheck, agent)) {
@@ -352,42 +394,57 @@ internal object ForgeRuntimeManager {
                 return@withContext Result.success(preCheck)
             }
 
-            val download = obtainAgentDownload(appContext, agent, bundle, downloads) { p ->
-                val ratio = if (p.totalBytes > 0L) (p.downloadedBytes.toFloat() / p.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-                mutableInstallState.value = ForgeInstallSnapshot(
-                    phase = ForgeInstallPhase.DOWNLOADING,
-                    activeTarget = targetId,
-                    stageLabel = bundle.label,
-                    fraction = (ratio * 0.85f).coerceIn(0f, 0.85f),
-                    downloadedBytes = p.downloadedBytes,
-                    totalBytes = if (p.totalBytes > 0L) p.totalBytes else bundle.sizeBytes,
-                    bytesPerSecond = p.bytesPerSecond,
-                )
+            val downloaded = if (agent == AgentKind.ANTIGRAVITY) {
+                downloadOfficialAgy(downloads) { p ->
+                    val ratio = if (p.totalBytes > 0L) (p.downloadedBytes.toFloat() / p.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                    mutableInstallState.value = ForgeInstallSnapshot(
+                        phase = ForgeInstallPhase.DOWNLOADING,
+                        activeTarget = targetId,
+                        stageLabel = "AGY",
+                        fraction = (ratio * 0.85f).coerceIn(0f, 0.85f),
+                        downloadedBytes = p.downloadedBytes,
+                        totalBytes = if (p.totalBytes > 0L) p.totalBytes else AGY_OFFICIAL_BYTES,
+                        bytesPerSecond = p.bytesPerSecond,
+                    )
+                }
+            } else {
+                obtainBundle(appContext, spec, downloads) { p ->
+                    val ratio = if (p.totalBytes > 0L) (p.downloadedBytes.toFloat() / p.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                    mutableInstallState.value = ForgeInstallSnapshot(
+                        phase = ForgeInstallPhase.DOWNLOADING,
+                        activeTarget = targetId,
+                        stageLabel = spec.label,
+                        fraction = (ratio * 0.85f).coerceIn(0f, 0.85f),
+                        downloadedBytes = p.downloadedBytes,
+                        totalBytes = if (p.totalBytes > 0L) p.totalBytes else spec.sizeBytes,
+                        bytesPerSecond = p.bytesPerSecond,
+                    )
+                }
             }
             mutableInstallState.value = ForgeInstallSnapshot(
                 phase = ForgeInstallPhase.EXTRACTING,
                 activeTarget = targetId,
                 stageLabel = "UNPACK",
                 fraction = 0.92f,
-                downloadedBytes = bundle.sizeBytes,
-                totalBytes = bundle.sizeBytes,
+                downloadedBytes = spec.sizeBytes,
+                totalBytes = spec.sizeBytes,
             )
-            if (download.isOfficialAgyTarGz) {
-                extractOfficialAgyTarGz(download.file, rootfs)
+            if (agent == AgentKind.ANTIGRAVITY) {
+                extractOfficialAgyTarGz(downloaded, rootfs)
             } else {
-                installAgentFromArchive(agent, download.file, rootfs)
+                installAgentFromArchive(agent, downloaded, rootfs)
             }
-            if (download.file.parentFile == downloads) download.file.delete()
+            if (downloaded.parentFile == downloads) downloaded.delete()
 
             val updated = inspect(appContext)
-            check(isAgentReady(updated, agent)) { "${bundle.label} binary not executable" }
+            check(isAgentReady(updated, agent)) { "${spec.label} binary not executable" }
             mutableInstallState.value = ForgeInstallSnapshot(
                 phase = ForgeInstallPhase.DONE,
                 activeTarget = targetId,
                 stageLabel = "READY",
                 fraction = 1f,
-                downloadedBytes = bundle.sizeBytes,
-                totalBytes = bundle.sizeBytes,
+                downloadedBytes = spec.sizeBytes,
+                totalBytes = spec.sizeBytes,
             )
             Result.success(updated)
         } catch (error: Throwable) {
@@ -405,35 +462,56 @@ internal object ForgeRuntimeManager {
         }
     }
 
-    private data class AgentDownload(
-        val file: File,
-        val isOfficialAgyTarGz: Boolean = false,
-    )
+    /** Executes `agy models` headlessly and returns all live model IDs available to the account. */
+    suspend fun fetchLiveAgyModels(context: Context): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val installer = RuntimeInstaller(context)
+            val runtime = installer.installedRuntime()
+            val workspace = File(context.filesDir, "workspaces/antigravity-models").apply { mkdirs() }
+            val outputFile = File(context.cacheDir, "agy-models-${System.nanoTime()}.log")
+            val process = installer.process(
+                runtime.proot,
+                runtime.rootfs,
+                workspace,
+                mapOf("AGY_CLI_DISABLE_AUTO_UPDATE" to "true"),
+                listOf(RuntimeInstaller.AGY_GUEST_PATH, "models"),
+                guestWorkspacePath = "/workspace/antigravity-models",
+                emulateHardLinks = false,
+                outputFile = outputFile,
+            )
+            try {
+                runCatching { process.outputStream.close() }
+                val finished = withTimeoutOrNull(45_000L) {
+                    while (process.isAlive) delay(80)
+                    true
+                } ?: false
+                check(finished) { "Timed out loading Antigravity models" }
+                val exit = process.waitFor()
+                val text = runCatching { outputFile.readText(Charsets.UTF_8) }.getOrDefault("")
+                if (antigravitySignInCheck(text, exit) == AntigravitySignInCheck.SIGNED_OUT) {
+                    error("Sign in with Google first")
+                }
+                check(exit == 0) { text.takeLast(200).ifBlank { "agy models failed ($exit)" } }
+                parseAgyModelIds(text).also { check(it.isNotEmpty()) { "No models returned" } }
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+                outputFile.delete()
+            }
+        }
+    }
 
-    private suspend fun obtainAgentDownload(
-        context: Context,
-        agent: AgentKind,
-        bundle: ForgeBundleSpec,
+    private suspend fun downloadOfficialAgy(
         downloads: File,
         onProgress: suspend (FastDownloadEngine.Progress) -> Unit,
-    ): AgentDownload {
-        val primary = runCatching {
-            obtainBundle(context, bundle, downloads, onProgress)
-        }
-        primary.getOrNull()?.let { return AgentDownload(it, isOfficialAgyTarGz = false) }
-
-        if (agent == AgentKind.ANTIGRAVITY) {
-            val officialTarGz = File(downloads, "antigravity-official-${AGY_VERSION}.tar.gz")
-            FastDownloadEngine.downloadVerified(
-                url = AGY_OFFICIAL_URL,
-                destination = officialTarGz,
-                expectedChecksum = AGY_OFFICIAL_SHA512,
-                algorithm = "SHA-512",
-                onProgress = onProgress,
-            )
-            return AgentDownload(officialTarGz, isOfficialAgyTarGz = true)
-        }
-        throw primary.exceptionOrNull() ?: IllegalStateException("Download failed: ${bundle.label}")
+    ): File {
+        val officialTarGz = File(downloads, "antigravity-$AGY_MINIMUM_VERSION-linux-arm64.tar.gz")
+        return FastDownloadEngine.downloadVerified(
+            url = AGY_OFFICIAL_URL,
+            destination = officialTarGz,
+            expectedChecksum = AGY_OFFICIAL_SHA512,
+            algorithm = "SHA-512",
+            onProgress = onProgress,
+        )
     }
 
     private fun extractOfficialAgyTarGz(archive: File, rootfs: File) {
@@ -464,8 +542,8 @@ internal object ForgeRuntimeManager {
                 entry = tar.nextEntry
             }
         }
-        check(found) { "Official Antigravity archive missing binary" }
-        File(rootfs, ".pocket-agy-version").writeText("$AGY_VERSION\n")
+        check(found) { "Antigravity archive missing binary" }
+        File(rootfs, ".pocket-agy-version").writeText("$AGY_MINIMUM_VERSION\n")
         check(destination.canExecute()) { "Antigravity binary not executable" }
     }
 
@@ -480,7 +558,6 @@ internal object ForgeRuntimeManager {
             onProgress(FastDownloadEngine.Progress(bundle.sizeBytes, bundle.sizeBytes, 0L))
             return destination
         }
-
         val assetPath = "runtime/${bundle.fileName}"
         val extractedFromAsset = runCatching {
             val part = File(downloads, "${bundle.fileName}.part")
@@ -523,14 +600,13 @@ internal object ForgeRuntimeManager {
         when (agent) {
             AgentKind.ANTIGRAVITY -> {
                 val bin = File(rootfs, "root/.local/bin/agy")
-                check(bin.isFile) { "Antigravity binary missing after extraction" }
+                check(bin.isFile) { "Antigravity binary missing" }
                 Os.chmod(bin.absolutePath, 0b111101101)
-                val marker = File(rootfs, ".pocket-agy-version")
-                if (marker.readTextSafe().isNullOrBlank()) marker.writeText("$AGY_VERSION\n")
+                File(rootfs, ".pocket-agy-version").writeText("$AGY_MINIMUM_VERSION\n")
             }
             AgentKind.CLAUDE_CODE -> {
                 val bin = File(rootfs, "usr/local/bin/claude")
-                check(bin.isFile) { "Claude binary missing after extraction" }
+                check(bin.isFile) { "Claude binary missing" }
                 Os.chmod(bin.absolutePath, 0b111101101)
                 val marker = File(rootfs, ".pocket-claude-version")
                 if (marker.readTextSafe().isNullOrBlank()) marker.writeText("$CLAUDE_VERSION\n")
@@ -542,8 +618,8 @@ internal object ForgeRuntimeManager {
         }
     }
 
-    private fun bundleFor(agent: AgentKind): ForgeBundleSpec = when (agent) {
-        AgentKind.ANTIGRAVITY -> AGY_BUNDLE
+    private fun specFor(agent: AgentKind): ForgeBundleSpec = when (agent) {
+        AgentKind.ANTIGRAVITY -> AGY_SPEC
         AgentKind.CLAUDE_CODE -> CLAUDE_BUNDLE
         AgentKind.DEEPSEEK_HARNESS -> DSH_BUNDLE
     }
@@ -617,11 +693,6 @@ internal object ForgeRuntimeManager {
     internal fun isMacosMetadata(path: String): Boolean =
         path.split('/').any { it.startsWith("._") || it == ".DS_Store" || it == "__MACOSX" }
 
-    /**
-     * Lexical path guard: blocks `..` traversal while safely permitting Ubuntu rootfs
-     * guest-absolute symlinks (e.g. `/etc/alternatives/...` -> `/usr/bin/...`) without
-     * resolving them against Android's host root.
-     */
     internal fun safeTarTarget(root: File, relativePath: String): File {
         val normalized = relativePath.replace('\\', '/').trimStart('/')
         require(normalized.isNotEmpty() && !normalized.split('/').any { it == ".." }) {
