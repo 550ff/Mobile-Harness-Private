@@ -10,12 +10,12 @@ import kotlinx.coroutines.delay
 
 /**
  * High-throughput resumable downloader with 256 KB buffers, HTTP Range continuation,
- * exponential-backoff retries, and SHA-256 verification.
+ * exponential-backoff retries, and configurable SHA-256 / SHA-512 verification.
  */
 internal object FastDownloadEngine {
     const val BUFFER_SIZE_BYTES = 256 * 1024
     const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
-    const val DEFAULT_READ_TIMEOUT_MS = 30_000
+    const val DEFAULT_READ_TIMEOUT_MS = 35_000
     const val DEFAULT_MAX_ATTEMPTS = 4
 
     data class Progress(
@@ -27,7 +27,8 @@ internal object FastDownloadEngine {
     suspend fun downloadVerified(
         url: String,
         destination: File,
-        expectedSha256: String,
+        expectedChecksum: String,
+        algorithm: String = "SHA-256",
         maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
@@ -36,7 +37,7 @@ internal object FastDownloadEngine {
         require(maxAttempts >= 1) { "maxAttempts must be at least 1" }
         destination.parentFile?.mkdirs()
 
-        if (destination.isFile && sha256(destination).equals(expectedSha256, ignoreCase = true)) {
+        if (destination.isFile && digest(destination, algorithm).equals(expectedChecksum, ignoreCase = true)) {
             val size = destination.length()
             onProgress(Progress(size, size, 0L))
             return destination
@@ -54,14 +55,15 @@ internal object FastDownloadEngine {
                     readTimeoutMs = readTimeoutMs,
                     onProgress = onProgress,
                 )
-                val actual = sha256(partial)
-                if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                val actual = digest(partial, algorithm)
+                if (!actual.equals(expectedChecksum, ignoreCase = true)) {
                     partial.delete()
-                    throw IOException("Downloaded file checksum mismatch for ${destination.name}")
+                    throw IOException("Checksum mismatch for ${destination.name}")
                 }
                 if (destination.exists()) destination.delete()
                 if (!partial.renameTo(destination)) {
-                    throw IOException("Could not finalize download ${destination.name}")
+                    partial.copyTo(destination, overwrite = true)
+                    partial.delete()
                 }
                 return destination
             } catch (error: Throwable) {
@@ -97,12 +99,11 @@ internal object FastDownloadEngine {
         }
         try {
             val code = connection.responseCode
-            // Range already satisfied: keep partial as-is so checksum verification runs immediately.
             if (code == 416 && existingBytes > 0L) {
                 return
             }
             if (code !in 200..299) {
-                throw IOException("HTTP $code while downloading $url")
+                throw IOException("HTTP $code")
             }
             val resuming = code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
             val contentLength = connection.contentLengthLong
@@ -126,7 +127,7 @@ internal object FastDownloadEngine {
                         downloaded += read
                         val nowNs = System.nanoTime()
                         val elapsedNs = nowNs - sampleTimeNs
-                        if (elapsedNs >= 400_000_000L || (totalBytes > 0L && downloaded == totalBytes)) {
+                        if (elapsedNs >= 300_000_000L || (totalBytes > 0L && downloaded == totalBytes)) {
                             lastSpeed = if (elapsedNs > 0L) {
                                 ((downloaded - sampleBytes).coerceAtLeast(0L) * 1_000_000_000L) / elapsedNs
                             } else {
@@ -141,23 +142,25 @@ internal object FastDownloadEngine {
                 }
             }
             if (totalBytes > 0L && downloaded < totalBytes) {
-                throw IOException("Truncated download: received $downloaded of $totalBytes bytes")
+                throw IOException("Interrupted at $downloaded / $totalBytes bytes")
             }
         } finally {
             connection.disconnect()
         }
     }
 
-    fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
+    fun sha256(file: File): String = digest(file, "SHA-256")
+
+    fun digest(file: File, algorithm: String): String {
+        val messageDigest = MessageDigest.getInstance(algorithm)
         file.inputStream().use { input ->
             val buffer = ByteArray(BUFFER_SIZE_BYTES)
             while (true) {
                 val read = input.read(buffer)
                 if (read < 0) break
-                digest.update(buffer, 0, read)
+                messageDigest.update(buffer, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return messageDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 }

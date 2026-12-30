@@ -76,42 +76,42 @@ internal object ForgeWorkspaceIntel {
         PromptMacro(
             id = "audit_fix",
             title = "Audit & Fix",
-            subtitle = "Find bugs, dead code, and broken flows",
+            subtitle = "Find bugs and apply clean fixes",
             tag = "AUDIT",
             prompt = "Audit this project thoroughly. List the highest-impact bugs, broken wiring, security issues, and unused files/code. Then apply minimal, clean fixes for each critical issue and verify the build or tests pass.",
         ),
         PromptMacro(
             id = "refactor_clean",
-            title = "Refactor Clean",
-            subtitle = "Simplify structure and cut duplication",
+            title = "Refactor",
+            subtitle = "Simplify code and cut duplication",
             tag = "CLEAN",
             prompt = "Refactor the core modules in this repository to eliminate dead code, duplication, and bloated functions while preserving behavior. Keep changes cohesive and confirm nothing regresses.",
         ),
         PromptMacro(
             id = "write_tests",
-            title = "Write Tests",
-            subtitle = "Add focused unit coverage for edge cases",
+            title = "Tests",
+            subtitle = "Add focused unit coverage",
             tag = "TESTS",
             prompt = "Inspect the main business logic and recent changes, then add concise unit tests covering normal paths, boundary values, and failure handling. Run the test suite and fix any failures.",
         ),
         PromptMacro(
             id = "debug_crash",
-            title = "Debug Crash",
-            subtitle = "Root-cause errors from logs or stacktrace",
+            title = "Debug",
+            subtitle = "Trace crash root cause and patch",
             tag = "DEBUG",
             prompt = "Trace the root cause of the latest error/crash in this workspace (check logs, exit codes, and recent diffs). Explain the exact failure briefly, patch the cause cleanly, and verify.",
         ),
         PromptMacro(
             id = "android_fix",
-            title = "Android Build",
-            subtitle = "Fix Gradle, Kotlin, Compose, or Manifest",
+            title = "APK Fix",
+            subtitle = "Repair Gradle, Kotlin, or Compose",
             tag = "APK",
             prompt = "Diagnose why this Android Gradle project fails to compile, lint, or package. Fix dependency, Kotlin/Compose API, resource, or manifest issues cleanly and run assembleDebug to verify.",
         ),
         PromptMacro(
             id = "git_hygiene",
             title = "Git Clean",
-            subtitle = "Review status, diff, and craft clean commit",
+            subtitle = "Check status, diff, and hygiene",
             tag = "GIT",
             prompt = "Run git status and git diff --stat. Check for stray files, leaked secrets, or unintended edits. Summarize what changed and suggest a concise conventional commit message.",
         ),
@@ -148,11 +148,13 @@ internal object ForgeWorkspaceIntel {
         val coreOk = File(rootfs, "usr/bin/bash").isFile &&
             File(rootfs, "usr/local/bin/node").isFile &&
             File(rootfs, "usr/bin/git").isFile
-        val agyPresent = File(rootfs, "usr/local/bin/agy").isFile ||
-            File(rootfs, "root/.local/bin/agy").isFile ||
-            File(rootfs, "root/.pocket-agy-version").isFile
-        val claudePresent = File(rootfs, "usr/local/bin/claude").isFile
-        val dshPresent = File(rootfs, "root/.pocket-dsh-version").isFile
+        // RuntimeInstaller stores agent version markers directly inside rootfs root.
+        val agyPresent = File(rootfs, "root/.local/bin/agy").canExecute() &&
+            File(rootfs, ".pocket-agy-version").isFile
+        val claudePresent = File(rootfs, "usr/local/bin/claude").canExecute() &&
+            File(rootfs, ".pocket-claude-version").isFile
+        val dshPresent = File(rootfs, "usr/local/lib/dsh/node_modules/.bin/dsh").isFile &&
+            File(rootfs, ".pocket-dsh-version").isFile
         val freeLlmHome = File(filesDir, "freellmapi/freellmapi")
         val freeLlmInstalled = File(freeLlmHome, "server/dist/index.js").isFile &&
             File(freeLlmHome, "client/dist/index.html").isFile
@@ -238,11 +240,11 @@ internal object ForgeWorkspaceIntel {
         val stackLabel = when {
             fileCount == 0 -> "EMPTY"
             hasGradle && hasAndroidManifest -> "ANDROID"
-            hasGradle || hasKotlinOrJava -> "KOTLIN/JVM"
-            hasPackageJson -> if (hasWeb) "WEB/NODE" else "NODE.JS"
+            hasGradle || hasKotlinOrJava -> "KOTLIN"
+            hasPackageJson -> if (hasWeb) "WEB" else "NODE"
             hasPython -> "PYTHON"
             hasWeb -> "WEB"
-            hasCpp -> "C/C++"
+            hasCpp -> "C++"
             else -> "FILES"
         }
 
@@ -299,7 +301,7 @@ internal object ForgeWorkspaceIntel {
             value < 1_024L -> "$value B"
             value < 1_024L * 1_024L -> String.format(Locale.US, "%.1f KB", value / 1_024.0)
             value < 1_024L * 1_024L * 1_024L -> String.format(Locale.US, "%.1f MB", value / (1_024.0 * 1_024.0))
-            else -> String.format(Locale.US, "%.2f GB", value / (1_024.0 * 1_024.0 * 1_024.0))
+            else -> String.format(Locale.US, "%.1f GB", value / (1_024.0 * 1_024.0 * 1_024.0))
         }
     }
 
@@ -334,11 +336,10 @@ internal object ForgeWorkspaceIntel {
                 reachable = false,
                 pingCode = pingCode,
                 latencyMs = latencyMs,
-                errorDetail = "Health check returned HTTP $pingCode",
+                errorDetail = "HTTP $pingCode",
             )
         }
 
-        // Fetch /v1/models without anthropic-version so FreeLLMAPI returns its full OpenAI catalog.
         var modelsStatus = 0
         val models = try {
             val conn = URL(normalizedBase + FreeLlmApiRuntimeConfig.MODELS_PATH)
@@ -369,11 +370,7 @@ internal object ForgeWorkspaceIntel {
             latencyMs = latencyMs,
             models = models,
             modelsStatusCode = modelsStatus,
-            errorDetail = if (modelsStatus in 401..403) {
-                "Gateway is online, but /v1/models rejected the key (HTTP $modelsStatus)."
-            } else {
-                null
-            },
+            errorDetail = if (modelsStatus in 401..403) "Key rejected ($modelsStatus)" else null,
         )
     }
 }

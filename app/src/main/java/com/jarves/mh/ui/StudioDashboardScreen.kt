@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -39,8 +38,6 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -51,7 +48,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -70,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -83,8 +80,9 @@ import com.jarves.mh.BuildConfig
 import com.jarves.mh.model.AgentKind
 import com.jarves.mh.model.Project
 import com.jarves.mh.model.ProviderKind
-import com.jarves.mh.model.ProviderProfile
 import com.jarves.mh.runtime.AntigravityAuthStatus
+import com.jarves.mh.runtime.ForgeInstallPhase
+import com.jarves.mh.runtime.ForgeRuntimeManager
 import com.jarves.mh.runtime.ForgeWorkspaceIntel
 import com.jarves.mh.runtime.FreeLlmApiConnectResult
 import com.jarves.mh.runtime.FreeLlmApiController
@@ -93,14 +91,13 @@ import com.jarves.mh.runtime.FreeLlmApiRuntimeConfig
 import com.jarves.mh.runtime.FreeLlmApiService
 import com.jarves.mh.runtime.GatewayProbeResult
 import com.jarves.mh.runtime.PromptMacro
-import com.jarves.mh.runtime.SystemReadiness
 import com.jarves.mh.runtime.WorkspaceIntel
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class HomeAgentHub { ANTIGRAVITY, FREELLMAPI }
+private enum class HomeAgentHub { AGY, FREE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,45 +113,32 @@ fun StudioDashboardScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val colors = MaterialTheme.colorScheme
     val activity = remember(context) { context.findComponentActivity() }
     val liveViewModel = remember(activity) {
         activity?.let { ViewModelProvider(it)[MainViewModel::class.java] }
     }
+    val runtime by ForgeRuntimeManager.runtimeState.collectAsState()
 
     var showCreateProject by rememberSaveable { mutableStateOf(false) }
     var projectName by rememberSaveable { mutableStateOf("") }
     var activeMacro by remember { mutableStateOf<PromptMacro?>(null) }
     var macroCopied by remember { mutableStateOf(false) }
     var intelByProject by remember { mutableStateOf<Map<String, WorkspaceIntel>>(emptyMap()) }
-    var readiness by remember { mutableStateOf<SystemReadiness?>(null) }
     var selectedHub by rememberSaveable {
-        mutableStateOf(
-            if (state.agentKind == AgentKind.ANTIGRAVITY) HomeAgentHub.ANTIGRAVITY else HomeAgentHub.FREELLMAPI,
-        )
+        mutableStateOf(if (state.agentKind == AgentKind.ANTIGRAVITY) HomeAgentHub.AGY else HomeAgentHub.FREE)
     }
 
     val recentProjects = remember(state.projects) {
         state.projects.sortedByDescending { it.updatedAtMillis }.take(5)
     }
     val agySignedIn = state.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN
-    val isReadyBadge = when (state.agentKind) {
-        AgentKind.ANTIGRAVITY -> agySignedIn && AgentKind.ANTIGRAVITY in state.installedAgentVersions
+    val isLiveReady = when (state.agentKind) {
+        AgentKind.ANTIGRAVITY -> agySignedIn && runtime.agyReady
         else -> state.apiPingStatus == ApiPingStatus.OK
-    }
-    val statusBadgeText = when {
-        state.agentKind == AgentKind.ANTIGRAVITY && agySignedIn -> "AGY READY"
-        state.apiPingStatus == ApiPingStatus.PINGING -> "PINGING"
-        state.apiPingStatus == ApiPingStatus.OK -> "READY"
-        else -> "SETUP"
     }
 
     LaunchedEffect(Unit) {
-        readiness = withContext(Dispatchers.IO) { ForgeWorkspaceIntel.inspectReadiness(context.filesDir) }
-    }
-
-    LaunchedEffect(state.installedAgentVersions) {
-        readiness = withContext(Dispatchers.IO) { ForgeWorkspaceIntel.inspectReadiness(context.filesDir) }
+        withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
     }
 
     LaunchedEffect(recentProjects) {
@@ -171,18 +155,18 @@ fun StudioDashboardScreen(
     if (showCreateProject) {
         AlertDialog(
             onDismissRequest = { showCreateProject = false },
-            containerColor = colors.surface,
-            titleContentColor = colors.onSurface,
-            textContentColor = colors.onSurfaceVariant,
-            shape = RoundedCornerShape(14.dp),
+            containerColor = Color(0xFF0E0E0E),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFF999999),
+            shape = RoundedCornerShape(16.dp),
             title = { Text("New project", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = projectName,
                     onValueChange = { projectName = it },
                     singleLine = true,
-                    label = { Text("Project name") },
-                    placeholder = { Text("e.g. api-service") },
+                    label = { Text("Name") },
+                    placeholder = { Text("app") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                 )
@@ -190,11 +174,8 @@ fun StudioDashboardScreen(
             confirmButton = {
                 Button(
                     enabled = projectName.isNotBlank(),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     onClick = {
                         val name = projectName.trim()
                         showCreateProject = false
@@ -205,7 +186,7 @@ fun StudioDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateProject = false }) {
-                    Text("Cancel", color = colors.onSurfaceVariant)
+                    Text("Cancel", color = Color(0xFF888888))
                 }
             },
         )
@@ -217,14 +198,12 @@ fun StudioDashboardScreen(
                 activeMacro = null
                 macroCopied = false
             },
-            containerColor = colors.surface,
-            contentColor = colors.onSurface,
-            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+            containerColor = Color(0xFF0E0E0E),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -237,32 +216,23 @@ fun StudioDashboardScreen(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        color = colors.onSurfaceVariant,
+                        letterSpacing = 1.4.sp,
+                        color = Color(0xFF888888),
                     )
-                    Text(macro.title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(macro.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
-                Text(macro.subtitle, fontSize = 12.sp, color = colors.onSurfaceVariant)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.background,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
+                DepthCard(cornerRadius = 12.dp, contentPadding = 12.dp) {
                     SelectionContainer {
                         Text(
                             macro.prompt,
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
-                            color = colors.onBackground,
+                            color = Color(0xFFE5E5E5),
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
                             clipboard.setText(AnnotatedString(macro.prompt))
@@ -270,14 +240,11 @@ fun StudioDashboardScreen(
                         },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primary,
-                            contentColor = colors.onPrimary,
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     ) {
                         Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (macroCopied) "Copied" else "Copy prompt")
+                        Text(if (macroCopied) "COPIED" else "COPY", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = {
@@ -289,323 +256,272 @@ fun StudioDashboardScreen(
                         },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.outline),
+                        border = BorderStroke(1.dp, Color(0xFF333333)),
                     ) {
-                        Text("Copy & open", maxLines = 1, color = colors.onSurface)
+                        Text("OPEN", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color.White)
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
             }
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(colors.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // 1. Minimal Monochrome Header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "F_",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 14.sp,
-                        color = colors.onPrimary,
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "FORGE",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.6.sp,
-                        color = colors.onBackground,
-                    )
-                    Text(
-                        "STUDIO · v${BuildConfig.VERSION_NAME}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 1.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    modifier = Modifier.clickable {
-                        if (state.agentKind != AgentKind.ANTIGRAVITY && liveViewModel != null) {
-                            liveViewModel.pingApi()
-                        } else {
-                            onOpenAgents()
-                        }
-                    },
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isReadyBadge) colors.primary else colors.surfaceContainer,
-                    border = BorderStroke(1.dp, if (isReadyBadge) colors.primary else colors.outlineVariant),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(if (isReadyBadge) colors.onPrimary else colors.onSurfaceVariant),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            statusBadgeText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                            color = if (isReadyBadge) colors.onPrimary else colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Direct Action Strip
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    onClick = { showCreateProject = true },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) {
-                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("New project", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onCreateQuickProject,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, colors.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) {
-                    Text("Quick chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-                Surface(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clickable(onClick = onOpenTerminal),
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.surfaceContainer,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Terminal,
-                            contentDescription = "Open terminal",
-                            tint = colors.onSurface,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Compact System Readiness Strip
-        readiness?.let { sys ->
+    AmbientDepthBackground(intensity = 0.09f, showDots = true) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Minimal Header
             item {
-                MonoReadinessRail(
-                    readiness = sys,
-                    state = state,
-                    onCheckUpdates = { liveViewModel?.checkForAppUpdate(force = true) },
-                )
-            }
-        }
-
-        // 4. Unified Agent & Gateway Hub (Antigravity CLI + FreeLLMAPI with Live Sync)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surfaceContainer)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    HubTabButton(
-                        label = "ANTIGRAVITY CLI",
-                        selected = selectedHub == HomeAgentHub.ANTIGRAVITY,
-                        modifier = Modifier.weight(1f),
-                        onClick = { selectedHub = HomeAgentHub.ANTIGRAVITY },
-                    )
-                    HubTabButton(
-                        label = "FREELLMAPI",
-                        selected = selectedHub == HomeAgentHub.FREELLMAPI,
-                        modifier = Modifier.weight(1f),
-                        onClick = { selectedHub = HomeAgentHub.FREELLMAPI },
-                    )
-                }
-
-                when (selectedHub) {
-                    HomeAgentHub.ANTIGRAVITY -> MonoAntigravityModule(
-                        state = state,
-                        liveViewModel = liveViewModel,
-                        onOpenAgents = onOpenAgents,
-                    )
-                    HomeAgentHub.FREELLMAPI -> MonoGatewayModule(
-                        state = state,
-                        liveViewModel = liveViewModel,
-                        onOpenAgents = onOpenAgents,
-                        onOpenSettings = onOpenSettings,
-                    )
-                }
-            }
-        }
-
-        // 5. Compact Engine & Token Telemetry Strip
-        item {
-            MonoEngineTelemetryStrip(
-                state = state,
-                isVerified = isReadyBadge,
-                onManage = onOpenAgents,
-                onSettings = onOpenSettings,
-            )
-        }
-
-        // 6. One-Tap Engineering Prompt Macros
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "PROMPT MACROS",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.4.sp,
-                    color = colors.onSurfaceVariant,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(ForgeWorkspaceIntel.codingMacros, key = { it.id }) { macro ->
-                        Surface(
-                            modifier = Modifier.clickable {
-                                macroCopied = false
-                                activeMacro = macro
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.outlineVariant),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Text(
-                                    macro.tag,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 1.sp,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                Text(
-                                    macro.title,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 7. Recent Work with Real Workspace / Git Intelligence
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "F",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 16.sp,
+                            color = Color.Black,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        "RECENT WORK  ·  ${state.projects.size}",
+                        "FORGE",
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                        color = colors.onSurfaceVariant,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 3.2.sp,
+                        color = Color.White,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        "ALL ->",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color = colors.onBackground,
-                        modifier = Modifier
-                            .clickable(onClick = onOpenProjects)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                }
-
-                if (recentProjects.isEmpty()) {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showCreateProject = true },
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier.clickable {
+                            if (state.agentKind != AgentKind.ANTIGRAVITY && liveViewModel != null) {
+                                liveViewModel.pingApi()
+                            } else {
+                                onOpenAgents()
+                            }
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isLiveReady) Color.White else Color(0xFF141414),
+                        border = BorderStroke(1.dp, if (isLiveReady) Color.White else Color(0xFF2B2B2B)),
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(Icons.Default.FolderOpen, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                            Text("No projects yet", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                            Text("Tap to initialize your first workspace.", fontSize = 11.5.sp, color = colors.onSurfaceVariant)
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (isLiveReady) Color.Black else Color(0xFF707070)),
+                            )
+                            Text(
+                                if (isLiveReady) "READY" else "OFFLINE",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = if (isLiveReady) Color.Black else Color(0xFF9E9E9E),
+                            )
                         }
                     }
-                } else {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outlineVariant),
+                }
+            }
+
+            // Direct Action Row
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .clickable { showCreateProject = true },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Add, null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                            Text("PROJECT", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp, color = Color.Black)
+                        }
+                    }
+                    DepthCard(
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        cornerRadius = 12.dp,
+                        elevated = true,
+                        contentPadding = 0.dp,
+                        onClick = onCreateQuickProject,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("CHAT", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White)
+                        }
+                    }
+                    DepthCard(
+                        modifier = Modifier.size(46.dp),
+                        cornerRadius = 12.dp,
+                        elevated = true,
+                        contentPadding = 0.dp,
+                        onClick = onOpenTerminal,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Terminal, "Terminal", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // Primary Engine Hub
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0E0E0E))
+                            .border(1.dp, Color(0xFF222222), RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        HubSegment("ANTIGRAVITY", selectedHub == HomeAgentHub.AGY, Modifier.weight(1f)) {
+                            selectedHub = HomeAgentHub.AGY
+                        }
+                        HubSegment("FREELLMAPI", selectedHub == HomeAgentHub.FREE, Modifier.weight(1f)) {
+                            selectedHub = HomeAgentHub.FREE
+                        }
+                    }
+
+                    when (selectedHub) {
+                        HomeAgentHub.AGY -> AntigravityDepthCard(
+                            state = state,
+                            agyReady = runtime.agyReady,
+                            liveViewModel = liveViewModel,
+                            onOpenAgents = onOpenAgents,
+                        )
+                        HomeAgentHub.FREE -> FreeLlmDepthCard(
+                            state = state,
+                            claudeReady = runtime.claudeReady,
+                            dshReady = runtime.dshReady,
+                            liveViewModel = liveViewModel,
+                            onOpenAgents = onOpenAgents,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
+                }
+            }
+
+            // Minimal Usage Strip (only when data exists)
+            val usage = state.activeTaskUsage.takeIf { state.isRunning && it.hasUsage } ?: state.lastTaskUsage
+            if (usage != null) {
+                item {
+                    val totalInput = usage.inputTokens + usage.cachedInputTokens + usage.cacheWriteInputTokens
+                    val cachePct = if (totalInput > 0L) ((usage.cachedInputTokens * 100L) / totalInput).toInt() else 0
+                    DepthCard(cornerRadius = 14.dp, contentPadding = 14.dp) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            DashMetric(if (state.isRunning) "LIVE" else "TOKENS", usage.totalTokens.toString())
+                            DashMetric("CACHE", if (usage.cacheReadReported) "$cachePct%" else "—")
+                            DashMetric("COST", usage.costUsd?.let { String.format(Locale.US, "$%.4f", it) } ?: "—")
+                        }
+                    }
+                }
+            }
+
+            // Prompt Macro Chips
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ForgeWorkspaceIntel.codingMacros, key = { it.id }) { macro ->
+                        DepthCard(
+                            cornerRadius = 10.dp,
+                            contentPadding = 0.dp,
+                            onClick = {
+                                macroCopied = false
+                                activeMacro = macro
+                            },
+                        ) {
+                            Text(
+                                macro.tag,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp,
+                                color = Color(0xFFD8D8D8),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Recent Work
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "WORKSPACES  ·  ${state.projects.size}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp,
+                            color = Color(0xFF707070),
+                        )
+                        Text(
+                            "ALL",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp,
+                            color = Color.White,
+                            modifier = Modifier.clickable(onClick = onOpenProjects).padding(vertical = 2.dp),
+                        )
+                    }
+
+                    if (recentProjects.isEmpty()) {
+                        DepthCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 14.dp,
+                            contentPadding = 22.dp,
+                            onClick = { showCreateProject = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(Icons.Default.FolderOpen, null, tint = Color(0xFF777777), modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("CREATE FIRST PROJECT", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFFB5B5B5), letterSpacing = 1.sp)
+                            }
+                        }
+                    } else {
+                        DepthCard(cornerRadius = 14.dp, contentPadding = 0.dp) {
                             recentProjects.forEachIndexed { index, project ->
-                                ProjectIntelRow(
+                                ProjectCompactRow(
                                     project = project,
                                     intel = intelByProject[project.id],
                                     onClick = { onOpenProject(project) },
                                 )
                                 if (index != recentProjects.lastIndex) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(start = 52.dp),
-                                        color = colors.outlineVariant,
+                                        modifier = Modifier.padding(start = 48.dp),
+                                        color = Color(0xFF1A1A1A),
                                     )
                                 }
                             }
@@ -613,119 +529,100 @@ fun StudioDashboardScreen(
                     }
                 }
             }
+
+            // Ultra-Compact Footer Rail
+            item {
+                val updateText = when (state.appUpdateStatus) {
+                    AppUpdateStatus.CHECKING -> "…"
+                    AppUpdateStatus.AVAILABLE -> "UPDATE"
+                    AppUpdateStatus.UP_TO_DATE -> "CURRENT"
+                    else -> "v${BuildConfig.VERSION_NAME}"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StatusChip("CORE", runtime.coreReady)
+                        StatusChip("AGY", runtime.agyReady)
+                        Text(
+                            ForgeWorkspaceIntel.formatBytes(runtime.freeStorageBytes),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            color = Color(0xFF666666),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            updateText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF999999),
+                            modifier = Modifier.clickable { liveViewModel?.checkForAppUpdate(force = true) },
+                        )
+                        Text(
+                            "SET",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.clickable(onClick = onOpenSettings),
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HubTabButton(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(6.dp),
-        color = if (selected) colors.primary else colors.surfaceContainer,
+private fun HubSegment(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (selected) Color.White else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.padding(vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                label,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
-                color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
+        Text(
+            label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 1.2.sp,
+            color = if (selected) Color.Black else Color(0xFF7D7D7D),
+            maxLines = 1,
+        )
     }
 }
 
 @Composable
-private fun MonoReadinessRail(
-    readiness: SystemReadiness,
+private fun AntigravityDepthCard(
     state: AppUiState,
-    onCheckUpdates: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val freeText = ForgeWorkspaceIntel.formatBytes(readiness.freeStorageBytes)
-    val updateBadge = when (state.appUpdateStatus) {
-        AppUpdateStatus.CHECKING -> "CHECKING…"
-        AppUpdateStatus.AVAILABLE -> "UPDATE ${state.appUpdate?.versionName.orEmpty()}"
-        AppUpdateStatus.UP_TO_DATE -> "UP TO DATE"
-        else -> "CHECK UPDATE"
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "CORE:${if (readiness.coreInstalled) "OK" else "--"}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (readiness.coreInstalled) colors.onSurface else colors.onSurfaceVariant,
-            )
-            Text(
-                "AGY:${if (AgentKind.ANTIGRAVITY in state.installedAgentVersions) "OK" else "--"}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (AgentKind.ANTIGRAVITY in state.installedAgentVersions) colors.onSurface else colors.onSurfaceVariant,
-            )
-            Text(
-                "FREE:$freeText",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                updateBadge,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.onSurface,
-                modifier = Modifier.clickable(onClick = onCheckUpdates),
-            )
-        }
-    }
-}
-
-@Composable
-private fun MonoAntigravityModule(
-    state: AppUiState,
+    agyReady: Boolean,
     liveViewModel: MainViewModel?,
     onOpenAgents: () -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val install by ForgeRuntimeManager.installState.collectAsState()
     val auth = state.antigravityAuth
-    val isInstalled = AgentKind.ANTIGRAVITY in state.installedAgentVersions
-    val isInstalling = state.agentInstalling == AgentKind.ANTIGRAVITY
+
+    val isInstalling = install.activeTarget == AgentKind.ANTIGRAVITY.stableId &&
+        (install.phase == ForgeInstallPhase.DOWNLOADING || install.phase == ForgeInstallPhase.EXTRACTING)
+    val installError = if (install.activeTarget == AgentKind.ANTIGRAVITY.stableId &&
+        install.phase == ForgeInstallPhase.ERROR
+    ) install.error else null
+
     val isSignedIn = auth.status == AntigravityAuthStatus.SIGNED_IN
     val isActive = state.agentKind == AgentKind.ANTIGRAVITY
+
     var oauthCode by rememberSaveable { mutableStateOf("") }
     var lastOpenedAuthUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    var feedback by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(auth.authorizationUrl) {
         val url = auth.authorizationUrl ?: return@LaunchedEffect
@@ -735,220 +632,173 @@ private fun MonoAntigravityModule(
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }.onFailure {
                 clipboard.setText(AnnotatedString(url))
-                feedback = "OAuth URL copied — open it in your browser."
             }
         }
     }
 
-    val badgeLabel = when {
-        isInstalling -> "INSTALLING"
-        !isInstalled -> "NOT INSTALLED"
+    val statusText = when {
+        isInstalling -> install.stageLabel.ifBlank { "INSTALLING" }
+        !agyReady -> if (installError != null) "FAILED" else "40 MB"
         isSignedIn && isActive -> "ACTIVE"
         isSignedIn -> "SIGNED IN"
         auth.status == AntigravityAuthStatus.COMPLETING -> "VERIFYING"
+        !auth.authorizationUrl.isNullOrBlank() -> "PASTE CODE"
         auth.status == AntigravityAuthStatus.ERROR -> "ERROR"
-        !auth.authorizationUrl.isNullOrBlank() -> "AWAITING CODE"
-        else -> "SIGN IN"
+        else -> "READY"
     }
 
-    Surface(
+    val detailLine = when {
+        isInstalling -> buildString {
+            append(ForgeWorkspaceIntel.formatBytes(install.downloadedBytes))
+            if (install.totalBytes > 0L) {
+                append(" / ")
+                append(ForgeWorkspaceIntel.formatBytes(install.totalBytes))
+            }
+            if (install.bytesPerSecond > 0L) {
+                append(" · ")
+                append(ForgeWorkspaceIntel.formatBytes(install.bytesPerSecond))
+                append("/s")
+            }
+        }
+        installError != null -> installError
+        isSignedIn -> auth.accountEmail ?: "Google connected"
+        !auth.message.isNullOrBlank() -> auth.message
+        !agyReady -> "Google CLI · No API key"
+        else -> "Sign in with Google"
+    }
+
+    DepthCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, if (isSignedIn && isActive) colors.outline else colors.outlineVariant),
+        cornerRadius = 16.dp,
+        elevated = true,
+        highlighted = isSignedIn && isActive,
+        contentPadding = 16.dp,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "ANTIGRAVITY  /  OFFICIAL CLI",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        when {
-                            isInstalling -> state.agentMessage ?: "Downloading Antigravity CLI…"
-                            !isInstalled -> "PC-level Google coding agent (39.9 MB download, no API key)"
-                            isSignedIn -> auth.accountEmail?.let { "Google connected · $it" } ?: "Google connected · ready to code"
-                            !auth.message.isNullOrBlank() -> auth.message
-                            else -> "Installed · sign in with Google once to connect"
-                        },
-                        fontSize = 11.5.sp,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (isSignedIn && isActive) colors.primary else colors.surfaceContainerHigh,
-                ) {
-                    Text(
-                        badgeLabel,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color = if (isSignedIn && isActive) colors.onPrimary else colors.onSurface,
-                    )
-                }
-            }
-
-            if (isInstalling) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LinearProgressIndicator(
-                        progress = { state.agentProgress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(2.dp),
-                        color = colors.primary,
-                        trackColor = colors.outlineVariant,
-                    )
-                    val dl = state.agentDownloadedBytes
-                    val total = state.agentTotalBytes
-                    val spd = state.agentBytesPerSecond
-                    if (dl != null || total != null) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                buildString {
-                                    append(ForgeWorkspaceIntel.formatBytes(dl ?: 0L))
-                                    if (total != null && total > 0L) {
-                                        append(" / ")
-                                        append(ForgeWorkspaceIntel.formatBytes(total))
-                                    }
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = colors.onSurfaceVariant,
-                            )
-                            Text(
-                                if (spd != null && spd > 0L) {
-                                    "${ForgeWorkspaceIntel.formatBytes(spd)}/s"
-                                } else {
-                                    "${(state.agentProgress * 100f).toInt()}%"
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (isInstalled && !isSignedIn && !auth.authorizationUrl.isNullOrBlank()) {
-                OutlinedTextField(
-                    value = oauthCode,
-                    onValueChange = { oauthCode = it },
-                    singleLine = true,
-                    label = { Text("Paste Google one-time code") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    statusText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                    color = Color.White,
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val code = oauthCode.trim()
-                            if (code.isNotEmpty() && liveViewModel != null) {
-                                liveViewModel.submitAntigravityCode(code)
-                                oauthCode = ""
-                                feedback = "Verifying Google login…"
-                            }
-                        },
-                        enabled = oauthCode.isNotBlank() && liveViewModel != null,
-                        modifier = Modifier.weight(1f).height(40.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primary,
-                            contentColor = colors.onPrimary,
-                        ),
-                    ) {
-                        Text("Submit code", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            auth.authorizationUrl?.let { url ->
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                            }
-                        },
-                        modifier = Modifier.height(40.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.outline),
-                    ) {
-                        Text("Open URL", fontSize = 12.sp, color = colors.onSurface)
-                    }
-                }
+                Text(
+                    detailLine,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    color = if (installError != null) Color.White else Color(0xFF8C8C8C),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+            MonoStatusDot(active = isSignedIn && isActive, pulse = isInstalling, size = 8.dp)
+        }
 
-            feedback?.let { msg ->
-                Text(msg, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = colors.onSurface)
-            }
+        if (isInstalling) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { install.fraction.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                color = Color.White,
+                trackColor = Color(0xFF222222),
+            )
+        }
 
+        if (agyReady && !isSignedIn && !auth.authorizationUrl.isNullOrBlank()) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = oauthCode,
+                onValueChange = { oauthCode = it },
+                singleLine = true,
+                placeholder = { Text("Authorization code") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+            )
+            Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        feedback = null
-                        val vm = liveViewModel ?: run {
-                            onOpenAgents()
-                            return@Button
-                        }
-                        when {
-                            !isInstalled -> vm.installAgent(AgentKind.ANTIGRAVITY)
-                            !isSignedIn -> {
-                                vm.selectAgent(AgentKind.ANTIGRAVITY)
-                                vm.startAntigravityLogin()
-                            }
-                            !isActive -> {
-                                vm.selectAgent(AgentKind.ANTIGRAVITY)
-                                feedback = "Switched active engine to Antigravity CLI."
-                            }
-                            else -> onOpenAgents()
+                        val code = oauthCode.trim()
+                        if (code.isNotEmpty() && liveViewModel != null) {
+                            liveViewModel.submitAntigravityCode(code)
+                            oauthCode = ""
                         }
                     },
-                    enabled = !isInstalling,
-                    modifier = Modifier.weight(1f).height(40.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Text(
-                        when {
-                            !isInstalled -> "Install Antigravity"
-                            !isSignedIn -> "Sign in with Google"
-                            !isActive -> "Use Antigravity"
-                            else -> "Manage engine"
-                        },
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
+                    enabled = oauthCode.isNotBlank() && liveViewModel != null,
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                ) { Text("SUBMIT", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Black) }
                 OutlinedButton(
-                    onClick = onOpenAgents,
-                    modifier = Modifier.height(40.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, colors.outline),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                ) {
-                    Text("Models", fontSize = 12.5.sp, color = colors.onSurface, maxLines = 1)
-                }
+                    onClick = {
+                        auth.authorizationUrl?.let { url ->
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        }
+                    },
+                    modifier = Modifier.height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFF333333)),
+                ) { Text("URL", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color.White) }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    when {
+                        !agyReady -> {
+                            scope.launch {
+                                ForgeRuntimeManager.installSingleAgent(context, AgentKind.ANTIGRAVITY)
+                                    .onSuccess { liveViewModel?.selectAgent(AgentKind.ANTIGRAVITY) }
+                            }
+                        }
+                        !isSignedIn -> {
+                            liveViewModel?.selectAgent(AgentKind.ANTIGRAVITY)
+                            liveViewModel?.startAntigravityLogin()
+                        }
+                        !isActive -> liveViewModel?.selectAgent(AgentKind.ANTIGRAVITY)
+                        else -> onOpenAgents()
+                    }
+                },
+                enabled = !isInstalling,
+                modifier = Modifier.weight(1f).height(42.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+            ) {
+                Text(
+                    when {
+                        !agyReady -> if (installError != null) "RETRY" else "INSTALL"
+                        !isSignedIn -> "SIGN IN"
+                        !isActive -> "USE AGY"
+                        else -> "MANAGE"
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenAgents,
+                modifier = Modifier.height(42.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Color(0xFF2D2D2D)),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+            ) {
+                Text("MODELS", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color.White)
             }
         }
     }
 }
 
 @Composable
-private fun MonoGatewayModule(
+private fun FreeLlmDepthCard(
     state: AppUiState,
+    claudeReady: Boolean,
+    dshReady: Boolean,
     liveViewModel: MainViewModel?,
     onOpenAgents: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -956,22 +806,20 @@ private fun MonoGatewayModule(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val colors = MaterialTheme.colorScheme
     val gateway by FreeLlmApiController.snapshot.collectAsState()
     val autoLinkRevision by FreeLlmApiController.autoLinkRevision.collectAsState()
+    val install by ForgeRuntimeManager.installState.collectAsState()
 
     var keySynced by remember { mutableStateOf(false) }
-    var keyDetected by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<String?>(null) }
     var probeResult by remember { mutableStateOf<GatewayProbeResult?>(null) }
     var probing by remember { mutableStateOf(false) }
-    var showModels by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var selectedLog by rememberSaveable { mutableStateOf("server.log") }
     var logTail by remember { mutableStateOf("") }
+    var feedback by remember { mutableStateOf<String?>(null) }
 
-    val claudeInstalled = AgentKind.CLAUDE_CODE in state.installedAgentVersions
-    val dshInstalled = AgentKind.DEEPSEEK_HARNESS in state.installedAgentVersions
+    val claudeInstalling = install.activeTarget == AgentKind.CLAUDE_CODE.stableId &&
+        (install.phase == ForgeInstallPhase.DOWNLOADING || install.phase == ForgeInstallPhase.EXTRACTING)
 
     fun syncLiveAgent(modelOverride: String? = null) {
         scope.launch {
@@ -983,26 +831,32 @@ private fun MonoGatewayModule(
             when (result) {
                 is FreeLlmApiConnectResult.Connected -> {
                     keySynced = true
-                    keyDetected = true
                     if (liveViewModel != null && !rawKey.isNullOrBlank()) {
-                        // Switch off Antigravity automatically so FreeLLMAPI connects straight to a compatible agent.
                         if (liveViewModel.state.value.agentKind == AgentKind.ANTIGRAVITY) {
-                            val target = if (!claudeInstalled && dshInstalled) {
-                                AgentKind.DEEPSEEK_HARNESS
-                            } else {
-                                AgentKind.CLAUDE_CODE
-                            }
-                            liveViewModel.selectAgent(target)
+                            liveViewModel.selectAgent(if (!claudeReady && dshReady) AgentKind.DEEPSEEK_HARNESS else AgentKind.CLAUDE_CODE)
                         }
                         liveViewModel.finishOnboarding(result.profile, rawKey)
-                        feedback = "Live linked (${result.keyMasked}) · ${result.profile.model}"
-                    } else {
-                        feedback = "Linked (${result.keyMasked}) · open Agents to activate."
                     }
+                    feedback = "SYNCED · ${result.profile.model}"
                 }
-                is FreeLlmApiConnectResult.MissingKey -> feedback = result.reason
-                is FreeLlmApiConnectResult.Failed -> feedback = result.reason
+                is FreeLlmApiConnectResult.MissingKey -> feedback = "NO KEY YET"
+                is FreeLlmApiConnectResult.Failed -> feedback = result.reason.take(60)
             }
+        }
+    }
+
+    fun runProbe() {
+        if (probing) return
+        probing = true
+        feedback = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val key = FreeLlmApiController.readUnifiedApiKey(context)
+                FreeLlmApiController.checkAndSyncHealth(context)
+                ForgeWorkspaceIntel.probeFreeLlmApi(key)
+            }
+            probeResult = res
+            probing = false
         }
     }
 
@@ -1014,47 +868,17 @@ private fun MonoGatewayModule(
         }
     }
 
-    fun runProbe() {
-        if (probing) return
-        probing = true
-        feedback = null
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val key = FreeLlmApiController.readUnifiedApiKey(context)
-                FreeLlmApiController.checkAndSyncHealth(context)
-                ForgeWorkspaceIntel.probeFreeLlmApi(key)
-            }
-            probeResult = result
-            probing = false
-            if (result.reachable) showModels = result.models.isNotEmpty()
-        }
-    }
-
     LaunchedEffect(Unit) {
         FreeLlmApiController.refresh(context)
         withContext(Dispatchers.IO) {
             FreeLlmApiController.checkAndSyncHealth(context)
-            keyDetected = FreeLlmApiController.readUnifiedApiKey(context) != null
             keySynced = FreeLlmApiController.isAutoConnected(context)
         }
     }
 
     LaunchedEffect(gateway.phase, autoLinkRevision) {
         if (gateway.phase == FreeLlmApiPhase.RUNNING) {
-            val (detected, synced, rawKey) = withContext(Dispatchers.IO) {
-                val k = FreeLlmApiController.readUnifiedApiKey(context)
-                Triple(k != null, FreeLlmApiController.isAutoConnected(context), k)
-            }
-            keyDetected = detected
-            keySynced = synced
-            // If the service auto-linked on boot while the user watched Home, push it straight into MainViewModel.
-            if (autoLinkRevision > 0L && synced && !rawKey.isNullOrBlank() && liveViewModel != null) {
-                if (liveViewModel.state.value.provider.kind != ProviderKind.CUSTOM ||
-                    !liveViewModel.state.value.provider.baseUrl.contains("127.0.0.1:3001")
-                ) {
-                    syncLiveAgent()
-                }
-            }
+            keySynced = withContext(Dispatchers.IO) { FreeLlmApiController.isAutoConnected(context) }
         }
     }
 
@@ -1063,479 +887,250 @@ private fun MonoGatewayModule(
     }
 
     val busy = gateway.phase == FreeLlmApiPhase.INSTALLING || gateway.phase == FreeLlmApiPhase.STARTING
-    val badgeLabel = when (gateway.phase) {
-        FreeLlmApiPhase.IDLE -> "NOT INSTALLED"
-        FreeLlmApiPhase.INSTALLING -> "INSTALLING"
+    val statusText = when (gateway.phase) {
+        FreeLlmApiPhase.IDLE -> "INSTALL"
+        FreeLlmApiPhase.INSTALLING -> "BUILDING"
         FreeLlmApiPhase.INSTALLED -> "READY"
-        FreeLlmApiPhase.STARTING -> "STARTING"
+        FreeLlmApiPhase.STARTING -> "BOOTING"
         FreeLlmApiPhase.RUNNING -> if (keySynced) "SYNCED" else "RUNNING"
         FreeLlmApiPhase.ERROR -> "ERROR"
     }
+    val detailLine = when {
+        feedback != null -> feedback.orEmpty()
+        probeResult?.reachable == true -> "${probeResult!!.latencyMs} ms · ${probeResult!!.models.size} models"
+        gateway.error != null -> gateway.error!!.take(90)
+        else -> "127.0.0.1:3001"
+    }
 
-    Surface(
+    DepthCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (gateway.phase == FreeLlmApiPhase.RUNNING || gateway.phase == FreeLlmApiPhase.ERROR) {
-                colors.outline
-            } else {
-                colors.outlineVariant
-            },
-        ),
+        cornerRadius = 16.dp,
+        elevated = true,
+        highlighted = gateway.running,
+        contentPadding = 16.dp,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "FREELLMAPI  /  LOCAL GATEWAY",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        when (gateway.phase) {
-                            FreeLlmApiPhase.IDLE -> "127.0.0.1:3001 · install once (auto-starts & links)"
-                            FreeLlmApiPhase.INSTALLING -> gateway.message
-                            FreeLlmApiPhase.INSTALLED -> "127.0.0.1:3001 · ready to boot"
-                            FreeLlmApiPhase.STARTING -> "Booting local Node gateway…"
-                            FreeLlmApiPhase.RUNNING -> if (keySynced) {
-                                "127.0.0.1:3001 · live unified key synced"
-                            } else {
-                                "127.0.0.1:3001 · add free keys in Dashboard & sync"
-                            }
-                            FreeLlmApiPhase.ERROR -> gateway.message
-                        },
-                        fontSize = 11.5.sp,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (gateway.phase == FreeLlmApiPhase.RUNNING) colors.primary else colors.surfaceContainerHigh,
-                ) {
-                    Text(
-                        badgeLabel,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color = if (gateway.phase == FreeLlmApiPhase.RUNNING) colors.onPrimary else colors.onSurface,
-                    )
-                }
-            }
-
-            if (busy || probing) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = colors.primary,
-                    trackColor = colors.outlineVariant,
-                )
-            }
-
-            if (!claudeInstalled && !dshInstalled && liveViewModel != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.background,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "Needs Claude Code runner to chat via FreeLLMAPI.",
-                            fontSize = 11.sp,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        MonoLinkAction("INSTALL") {
-                            liveViewModel.installAgent(AgentKind.CLAUDE_CODE)
-                        }
-                    }
-                }
-            }
-
-            gateway.error?.let { detail ->
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.background,
-                    border = BorderStroke(1.dp, colors.outline),
-                ) {
-                    SelectionContainer {
-                        Text(
-                            detail,
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
-                            color = colors.onBackground,
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            probeResult?.let { probe ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.background,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                if (probe.reachable) {
-                                    "HTTP ${probe.pingCode} · ${probe.latencyMs} ms · ${probe.models.size} models (tap to apply)"
-                                } else {
-                                    "UNREACHABLE · ${probe.errorDetail ?: "offline"}"
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = colors.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (probe.models.isNotEmpty()) {
-                                Icon(
-                                    imageVector = if (showModels) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Toggle models",
-                                    tint = colors.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { showModels = !showModels },
-                                )
-                            }
-                        }
-                        AnimatedVisibility(visible = showModels && probe.models.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                probe.models.take(24).forEach { modelId ->
-                                    val isCurrent = state.provider.kind == ProviderKind.CUSTOM &&
-                                        state.provider.model == modelId
-                                    Text(
-                                        modelId,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(if (isCurrent) colors.primary else colors.surface)
-                                            .border(1.dp, if (isCurrent) colors.primary else colors.outlineVariant, RoundedCornerShape(4.dp))
-                                            .clickable {
-                                                clipboard.setText(AnnotatedString(modelId))
-                                                syncLiveAgent(modelOverride = modelId)
-                                            }
-                                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        color = if (isCurrent) colors.onPrimary else colors.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            feedback?.let { message ->
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    message,
+                    statusText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                    color = Color.White,
+                )
+                Text(
+                    detailLine,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.5.sp,
-                    color = colors.onSurface,
-                    lineHeight = 14.sp,
+                    color = Color(0xFF8C8C8C),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        feedback = null
-                        when {
-                            gateway.running -> FreeLlmApiService.stop(context)
-                            gateway.installed -> FreeLlmApiService.start(context)
-                            else -> FreeLlmApiService.install(context, autoStart = true)
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).height(40.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Text(
-                        when {
-                            gateway.running -> "Stop"
-                            gateway.installed -> if (gateway.phase == FreeLlmApiPhase.ERROR) "Retry" else "Start"
-                            else -> "Install & start"
-                        },
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-
-                if (gateway.running) {
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FreeLlmApiRuntimeConfig.API_URL)))
-                            }
-                        },
-                        modifier = Modifier.weight(1f).height(40.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.outline),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                    ) {
-                        Text("Dashboard", fontSize = 12.5.sp, color = colors.onSurface, maxLines = 1)
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.weight(1f).height(40.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.outline),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                    ) {
-                        Text("Settings", fontSize = 12.5.sp, color = colors.onSurface, maxLines = 1)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MonoLinkAction("PROBE", enabled = !probing) { runProbe() }
-                if (gateway.running || keyDetected) {
-                    MonoLinkAction(if (keySynced) "SYNC NOW" else "AUTO-LINK") {
-                        syncLiveAgent()
-                    }
-                }
-                MonoLinkAction(if (showLogs) "HIDE LOGS" else "LOGS") {
-                    showLogs = !showLogs
-                }
-                Spacer(Modifier.weight(1f))
-                if (gateway.installed && gateway.phase == FreeLlmApiPhase.ERROR) {
-                    MonoLinkAction("REINSTALL", enabled = !busy) {
-                        FreeLlmApiService.install(context, autoStart = true)
-                    }
-                } else {
-                    MonoLinkAction("AGENTS", onClick = onOpenAgents)
-                }
-            }
-
-            AnimatedVisibility(visible = showLogs) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider(color = colors.outlineVariant)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf("server.log", "install.log").forEach { name ->
-                            val selected = selectedLog == name
-                            Surface(
-                                modifier = Modifier.clickable { selectedLog = name },
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (selected) colors.primary else colors.surfaceContainer,
-                                border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
-                            ) {
-                                Text(
-                                    name,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { refreshLog() }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Refresh, "Refresh log", tint = colors.onSurface, modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                if (logTail.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(logTail))
-                                    feedback = "Copied $selectedLog"
-                                }
-                            },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(Icons.Default.ContentCopy, "Copy log", tint = colors.onSurface, modifier = Modifier.size(15.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        ForgeWorkspaceIntel.clearGatewayLog(context.filesDir, selectedLog)
-                                    }
-                                    logTail = ""
-                                }
-                            },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(Icons.Default.DeleteSweep, "Clear log", tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.background,
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                    ) {
-                        val scroll = rememberScrollState()
-                        LaunchedEffect(logTail.length) { scroll.scrollTo(scroll.maxValue) }
-                        SelectionContainer {
-                            Text(
-                                logTail.ifBlank { "No log output recorded for $selectedLog yet." },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 68.dp, max = 210.dp)
-                                    .verticalScroll(scroll)
-                                    .padding(10.dp),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp,
-                                color = colors.onBackground,
-                            )
-                        }
-                    }
-                }
-            }
+            MonoStatusDot(active = gateway.running, pulse = busy || probing, size = 8.dp)
         }
-    }
-}
 
-@Composable
-private fun MonoEngineTelemetryStrip(
-    state: AppUiState,
-    isVerified: Boolean,
-    onManage: () -> Unit,
-    onSettings: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val usage = state.activeTaskUsage.takeIf { state.isRunning && it.hasUsage } ?: state.lastTaskUsage
+        if (busy || probing || claudeInstalling) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                color = Color.White,
+                trackColor = Color(0xFF222222),
+            )
+        }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "ENGINE  ·  ${state.agentKind.title.uppercase()}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                    Text(
-                        if (state.agentKind == AgentKind.ANTIGRAVITY) {
-                            state.antigravityAuth.accountEmail ?: "Official Google OAuth"
-                        } else {
-                            "${state.provider.kind.title} · ${state.provider.model}"
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                MonoLinkAction("MANAGE", onClick = onManage)
-            }
-
-            if (usage != null) {
-                val totalInput = usage.inputTokens + usage.cachedInputTokens + usage.cacheWriteInputTokens
-                val cacheFraction = if (totalInput > 0L) {
-                    (usage.cachedInputTokens.toFloat() / totalInput.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val cachePct = (cacheFraction * 100f).toInt()
-                HorizontalDivider(color = colors.outlineVariant)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    MonoMetric(if (state.isRunning) "LIVE" else "TOKENS", usage.totalTokens.toString())
-                    MonoMetric("CACHE", if (usage.cacheReadReported) "$cachePct%" else "—")
-                    MonoMetric(
-                        "COST",
-                        usage.costUsd?.let { String.format(Locale.US, "$%.4f", it) } ?: "—",
-                    )
-                }
-                if (usage.cacheReadReported) {
-                    LinearProgressIndicator(
-                        progress = { cacheFraction },
-                        modifier = Modifier.fillMaxWidth().height(2.dp),
-                        color = colors.primary,
-                        trackColor = colors.outlineVariant,
-                    )
-                }
-            }
-
+        if (!claudeReady && !dshReady) {
+            Spacer(Modifier.height(10.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF141414))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                Text("CLAUDE RUNNER", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color(0xFF999999))
                 Text(
-                    "${state.installedDevStacks.size} toolchains · ${if (isVerified) "verified" else "unverified"}",
+                    if (claudeInstalling) "…" else "GET",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
-                    color = colors.onSurfaceVariant,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White,
+                    modifier = Modifier.clickable(enabled = !claudeInstalling) {
+                        scope.launch {
+                            ForgeRuntimeManager.installSingleAgent(context, AgentKind.CLAUDE_CODE)
+                        }
+                    },
                 )
-                MonoLinkAction("SETTINGS", onClick = onSettings)
+            }
+        }
+
+        probeResult?.models?.takeIf { it.isNotEmpty() }?.let { models ->
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                models.take(20).forEach { id ->
+                    val current = state.provider.kind == ProviderKind.CUSTOM && state.provider.model == id
+                    Text(
+                        id,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (current) Color.White else Color(0xFF151515))
+                            .clickable { syncLiveAgent(modelOverride = id) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        color = if (current) Color.Black else Color(0xFFD0D0D0),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    feedback = null
+                    when {
+                        gateway.running -> FreeLlmApiService.stop(context)
+                        gateway.installed -> FreeLlmApiService.start(context)
+                        else -> FreeLlmApiService.install(context, autoStart = true)
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.weight(1f).height(42.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+            ) {
+                Text(
+                    when {
+                        gateway.running -> "STOP"
+                        gateway.installed -> if (gateway.phase == FreeLlmApiPhase.ERROR) "RETRY" else "START"
+                        else -> "INSTALL"
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    if (gateway.running) {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FreeLlmApiRuntimeConfig.API_URL)))
+                        }
+                    } else {
+                        onOpenSettings()
+                    }
+                },
+                modifier = Modifier.height(42.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Color(0xFF2D2D2D)),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+            ) {
+                Text(
+                    if (gateway.running) "DASH" else "INFO",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Color.White,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MiniCmd("PROBE", enabled = !probing) { runProbe() }
+            if (gateway.running) MiniCmd("SYNC") { syncLiveAgent() }
+            MiniCmd(if (showLogs) "HIDE" else "LOG") { showLogs = !showLogs }
+            Spacer(Modifier.weight(1f))
+            MiniCmd("AGENTS", onClick = onOpenAgents)
+        }
+
+        AnimatedVisibility(visible = showLogs) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = Color(0xFF1F1F1F))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("server.log", "install.log").forEach { name ->
+                        val active = selectedLog == name
+                        Text(
+                            name,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (active) Color.White else Color(0xFF151515))
+                                .clickable { selectedLog = name }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            color = if (active) Color.Black else Color(0xFF888888),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { refreshLog() }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                    IconButton(
+                        onClick = { if (logTail.isNotBlank()) clipboard.setText(AnnotatedString(logTail)) },
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(Icons.Default.ContentCopy, "Copy", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    ForgeWorkspaceIntel.clearGatewayLog(context.filesDir, selectedLog)
+                                }
+                                logTail = ""
+                            }
+                        },
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, "Clear", tint = Color(0xFF777777), modifier = Modifier.size(15.dp))
+                    }
+                }
+                val scroll = rememberScrollState()
+                LaunchedEffect(logTail.length) { scroll.scrollTo(scroll.maxValue) }
+                SelectionContainer {
+                    Text(
+                        logTail.ifBlank { "Empty" },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp, max = 180.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF050505))
+                            .verticalScroll(scroll)
+                            .padding(10.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        lineHeight = 13.5.sp,
+                        color = Color(0xFFCCCCCC),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ProjectIntelRow(
+private fun ProjectCompactRow(
     project: Project,
     intel: WorkspaceIntel?,
     onClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1543,24 +1138,15 @@ private fun ProjectIntelRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(colors.surfaceContainerHigh)
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(6.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Default.Code, null, tint = colors.onSurface, modifier = Modifier.size(15.dp))
-        }
+        Icon(Icons.Default.Code, null, tint = Color(0xFFB8B8B8), modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     project.name,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -1568,13 +1154,9 @@ private fun ProjectIntelRow(
                 intel?.stackLabel?.takeIf { it != "EMPTY" }?.let { tag ->
                     Text(
                         tag,
-                        modifier = Modifier
-                            .border(1.dp, colors.outlineVariant, RoundedCornerShape(3.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 8.5.sp,
-                        letterSpacing = 0.6.sp,
-                        color = colors.onSurfaceVariant,
+                        color = Color(0xFF7D7D7D),
                     )
                 }
             }
@@ -1582,69 +1164,60 @@ private fun ProjectIntelRow(
                 intel?.gitBranch?.let {
                     append("git:")
                     append(it)
-                    append(" · ")
                 }
                 if (intel != null && intel.fileCount > 0) {
+                    if (isNotEmpty()) append(" · ")
                     append(intel.fileCount)
-                    if (intel.truncated) append("+")
-                    append(" files · ")
-                    append(ForgeWorkspaceIntel.formatBytes(intel.totalBytes))
-                } else {
-                    append(project.description.ifBlank { project.language })
+                    append("f")
                 }
             }
-            Text(
-                meta,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    meta,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFF6B6B6B),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(Icons.Default.ArrowForward, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(15.dp))
+        Icon(Icons.Default.ArrowForward, null, tint = Color(0xFF555555), modifier = Modifier.size(14.dp))
     }
 }
 
 @Composable
-private fun MonoMetric(label: String, value: String) {
-    val colors = MaterialTheme.colorScheme
+private fun DashMetric(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.sp, color = Color(0xFF6D6D6D))
+        Text(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+    }
+}
+
+@Composable
+private fun StatusChip(label: String, ready: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        MonoStatusDot(active = ready, size = 5.dp)
         Text(
             label,
             fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
-            letterSpacing = 0.9.sp,
-            color = colors.onSurfaceVariant,
-        )
-        Text(
-            value,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 13.sp,
+            fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
-            color = colors.onSurface,
+            color = if (ready) Color.White else Color(0xFF5E5E5E),
         )
     }
 }
 
 @Composable
-private fun MonoLinkAction(
-    label: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
+private fun MiniCmd(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
         label,
-        modifier = Modifier
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 2.dp),
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick).padding(vertical = 2.dp),
         fontFamily = FontFamily.Monospace,
         fontSize = 10.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 0.9.sp,
-        color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+        letterSpacing = 1.sp,
+        color = if (enabled) Color.White else Color(0xFF555555),
     )
 }
 
