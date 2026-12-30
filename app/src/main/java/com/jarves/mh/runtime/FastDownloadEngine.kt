@@ -1,5 +1,6 @@
 package com.jarves.mh.runtime
 
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -9,8 +10,8 @@ import java.security.MessageDigest
 import kotlinx.coroutines.delay
 
 /**
- * High-throughput resumable downloader with 256 KB buffers, HTTP Range continuation,
- * exponential-backoff retries, and configurable SHA-256 / SHA-512 verification.
+ * High-throughput resumable downloader with 256 KB buffered I/O, HTTP Range continuation,
+ * exponential-backoff retries, and SHA-256 / SHA-512 verification.
  */
 internal object FastDownloadEngine {
     const val BUFFER_SIZE_BYTES = 256 * 1024
@@ -117,7 +118,7 @@ internal object FastDownloadEngine {
             var sampleTimeNs = System.nanoTime()
             var lastSpeed = 0L
 
-            connection.inputStream.use { input ->
+            BufferedInputStream(connection.inputStream, BUFFER_SIZE_BYTES).use { input ->
                 FileOutputStream(partial, resuming).use { output ->
                     val buffer = ByteArray(BUFFER_SIZE_BYTES)
                     while (true) {
@@ -127,7 +128,7 @@ internal object FastDownloadEngine {
                         downloaded += read
                         val nowNs = System.nanoTime()
                         val elapsedNs = nowNs - sampleTimeNs
-                        if (elapsedNs >= 300_000_000L || (totalBytes > 0L && downloaded == totalBytes)) {
+                        if (elapsedNs >= 250_000_000L || (totalBytes > 0L && downloaded == totalBytes)) {
                             lastSpeed = if (elapsedNs > 0L) {
                                 ((downloaded - sampleBytes).coerceAtLeast(0L) * 1_000_000_000L) / elapsedNs
                             } else {
@@ -153,7 +154,7 @@ internal object FastDownloadEngine {
 
     fun digest(file: File, algorithm: String): String {
         val messageDigest = MessageDigest.getInstance(algorithm)
-        file.inputStream().use { input ->
+        BufferedInputStream(file.inputStream(), BUFFER_SIZE_BYTES).use { input ->
             val buffer = ByteArray(BUFFER_SIZE_BYTES)
             while (true) {
                 val read = input.read(buffer)

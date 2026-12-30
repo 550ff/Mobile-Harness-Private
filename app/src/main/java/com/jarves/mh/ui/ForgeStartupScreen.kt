@@ -4,8 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,9 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,10 +28,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,8 +47,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Replaces the verbose 4-screen legacy onboarding with a fast, visual-depth,
- * low-text monochrome launch & parallel setup system.
+ * iOS-inspired minimal startup & parallel setup screen:
+ * Big letters, ultra-few words, tactile depth cards, keep-screen-on safety,
+ * and automatic MainViewModel synchronization once installed.
  */
 @Composable
 internal fun ForgeStartupScreen(
@@ -59,6 +57,7 @@ internal fun ForgeStartupScreen(
     onReady: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val install by ForgeRuntimeManager.installState.collectAsState()
     val runtime by ForgeRuntimeManager.runtimeState.collectAsState()
@@ -67,11 +66,21 @@ internal fun ForgeStartupScreen(
     var selectedAgent by rememberSaveable { mutableStateOf(AgentKind.ANTIGRAVITY) }
     var localError by remember { mutableStateOf<String?>(null) }
 
+    val isWorking = install.phase == ForgeInstallPhase.DOWNLOADING ||
+        install.phase == ForgeInstallPhase.EXTRACTING ||
+        install.phase == ForgeInstallPhase.DONE
+
+    // Keep screen awake during setup download/extract so Android doesn't throttle I/O.
+    DisposableEffect(isWorking) {
+        view.keepScreenOn = isWorking
+        onDispose { view.keepScreenOn = false }
+    }
+
     LaunchedEffect(Unit) {
         val status = withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
         inspected = true
         if (status.coreReady) {
-            delay(420L)
+            delay(360L)
             AppPreferences(context).apply {
                 initialLanguageSelected = true
                 backgroundSetupComplete = true
@@ -96,21 +105,19 @@ internal fun ForgeStartupScreen(
                     runtimeSetupComplete = true
                     onboardingComplete = true
                 }
+                // Sync MainViewModel with newly extracted runtime & agent markers.
+                viewModel.retryStartup()
                 viewModel.selectAgent(target)
                 viewModel.skipOnboarding()
-                delay(280L)
+                delay(240L)
                 onReady()
             }.onFailure { err ->
-                localError = err.message?.take(140) ?: "Setup failed"
+                localError = err.message?.take(120) ?: "Setup failed"
             }
         }
     }
 
-    val isWorking = install.phase == ForgeInstallPhase.DOWNLOADING ||
-        install.phase == ForgeInstallPhase.EXTRACTING ||
-        install.phase == ForgeInstallPhase.DONE
-
-    AmbientDepthBackground(intensity = 0.12f, showDots = true) {
+    AmbientDepthBackground(intensity = 0.11f, showDots = false) {
         AnimatedContent(
             targetState = when {
                 !inspected || runtime.coreReady -> "SPLASH"
@@ -122,21 +129,17 @@ internal fun ForgeStartupScreen(
         ) { mode ->
             when (mode) {
                 "SPLASH" -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(22.dp),
                         ) {
-                            ForgeOrbEmblem(size = 116.dp, pulse = true)
+                            ForgeOrbEmblem(size = 124.dp, pulse = true)
                             Text(
-                                "FORGE",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 6.sp,
+                                "Forge",
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.8).sp,
                                 color = Color.White,
                             )
                         }
@@ -149,42 +152,45 @@ internal fun ForgeStartupScreen(
                             .fillMaxSize()
                             .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(24.dp),
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(26.dp),
+                            verticalArrangement = Arrangement.spacedBy(32.dp),
                         ) {
                             RadialProgressOrb(
                                 progress = install.fraction,
                                 stageLabel = install.stageLabel.ifBlank { "SYNC" },
                                 indeterminate = install.phase == ForgeInstallPhase.EXTRACTING,
-                                size = 188.dp,
+                                size = 220.dp,
                             )
                             DepthCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 14.dp,
-                                contentPadding = 14.dp,
+                                cornerRadius = 22.dp,
+                                elevated = true,
+                                contentPadding = 20.dp,
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    TinyStat(
-                                        label = "DATA",
+                                    BigProgressStat(
+                                        label = "SIZE",
                                         value = if (install.totalBytes > 0L) {
                                             "${ForgeWorkspaceIntel.formatBytes(install.downloadedBytes)} / ${ForgeWorkspaceIntel.formatBytes(install.totalBytes)}"
                                         } else {
                                             ForgeWorkspaceIntel.formatBytes(install.downloadedBytes)
                                         },
                                     )
-                                    TinyStat(
+                                    BigProgressStat(
                                         label = "SPEED",
                                         value = if (install.bytesPerSecond > 0L) {
                                             "${ForgeWorkspaceIntel.formatBytes(install.bytesPerSecond)}/s"
+                                        } else if (install.phase == ForgeInstallPhase.EXTRACTING) {
+                                            "Unpack"
                                         } else {
-                                            if (install.phase == ForgeInstallPhase.EXTRACTING) "UNPACK" else "…"
+                                            "···"
                                         },
                                     )
                                 }
@@ -199,104 +205,88 @@ internal fun ForgeStartupScreen(
                             .fillMaxSize()
                             .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(horizontal = 22.dp, vertical = 20.dp),
+                            .padding(horizontal = 24.dp, vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Spacer(Modifier.weight(0.55f))
-                        ForgeOrbEmblem(size = 98.dp, pulse = true)
-                        Spacer(Modifier.height(18.dp))
+                        ForgeOrbEmblem(size = 108.dp, pulse = true)
+                        Spacer(Modifier.height(22.dp))
                         Text(
-                            "FORGE",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 7.sp,
+                            "Forge",
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-1.2).sp,
                             color = Color.White,
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            "ARM64  ·  LOCAL",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            letterSpacing = 2.2.sp,
-                            color = Color(0xFF7A7A7A),
+                            "Local AI Studio",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF8E8E93),
                         )
 
-                        Spacer(Modifier.weight(0.65f))
+                        Spacer(Modifier.weight(0.70f))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            EngineDepthOption(
+                            BigEngineCard(
                                 title = "AGY",
-                                subtitle = "Google",
-                                sizeTag = "114 MB",
+                                tag = "Google",
+                                size = "114 MB",
                                 selected = selectedAgent == AgentKind.ANTIGRAVITY,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedAgent = AgentKind.ANTIGRAVITY },
                             )
-                            EngineDepthOption(
-                                title = "FREE API",
-                                subtitle = "Local",
-                                sizeTag = "189 MB",
+                            BigEngineCard(
+                                title = "Free",
+                                tag = "Local",
+                                size = "189 MB",
                                 selected = selectedAgent == AgentKind.CLAUDE_CODE,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedAgent = AgentKind.CLAUDE_CODE },
                             )
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
 
                         val errorText = localError ?: install.error
                         if (!errorText.isNullOrBlank()) {
                             DepthCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 10.dp,
-                                contentPadding = 10.dp,
+                                cornerRadius = 16.dp,
+                                contentPadding = 14.dp,
                                 highlighted = true,
                             ) {
                                 Text(
                                     errorText,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 13.sp,
                                     color = Color.White,
-                                    maxLines = 3,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(14.dp))
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White)
-                                .clickable { startSetup() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (errorText != null) "RETRY" else "SET UP",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 2.2.sp,
-                                color = Color.Black,
-                            )
-                        }
+                        IosPrimaryPill(
+                            label = if (errorText != null) "Try Again" else "Start",
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 58.dp,
+                            onClick = { startSetup() },
+                        )
 
                         Spacer(Modifier.height(14.dp))
 
                         Text(
-                            text = ForgeWorkspaceIntel.formatBytes(runtime.freeStorageBytes) + " FREE",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.4.sp,
-                            color = Color(0xFF666666),
+                            text = "${ForgeWorkspaceIntel.formatBytes(runtime.freeStorageBytes)} free",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF636366),
                         )
                         Spacer(Modifier.height(6.dp))
                     }
@@ -307,20 +297,20 @@ internal fun ForgeStartupScreen(
 }
 
 @Composable
-private fun EngineDepthOption(
+private fun BigEngineCard(
     title: String,
-    subtitle: String,
-    sizeTag: String,
+    tag: String,
+    size: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     DepthCard(
-        modifier = modifier,
-        cornerRadius = 16.dp,
+        modifier = modifier.height(142.dp),
+        cornerRadius = 24.dp,
         elevated = true,
         highlighted = selected,
-        contentPadding = 16.dp,
+        contentPadding = 18.dp,
         onClick = onClick,
     ) {
         Row(
@@ -328,51 +318,48 @@ private fun EngineDepthOption(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            MonoStatusDot(active = selected, size = 7.dp)
+            MonoStatusDot(active = selected, size = 9.dp)
             Text(
-                sizeTag,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                color = if (selected) Color.White else Color(0xFF707070),
+                size,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Color.White else Color(0xFF636366),
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.weight(1f))
         Text(
             title,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 1.2.sp,
-            color = if (selected) Color.White else Color(0xFFB5B5B5),
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.6).sp,
+            color = if (selected) Color.White else Color(0xFFAEAEB2),
             maxLines = 1,
         )
-        Spacer(Modifier.height(2.dp))
         Text(
-            subtitle,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            letterSpacing = 0.6.sp,
-            color = Color(0xFF737373),
+            tag,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFF8E8E93),
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun TinyStat(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun BigProgressStat(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             label,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
-            letterSpacing = 1.2.sp,
-            color = Color(0xFF6B6B6B),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp,
+            color = Color(0xFF636366),
         )
         Text(
             value,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
             color = Color.White,
         )
     }

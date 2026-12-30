@@ -53,10 +53,12 @@ internal data class ForgeRuntimeState(
 )
 
 /**
- * Reliable, high-speed runtime & agent installer that downloads Core + Agent bundles
- * in parallel with HTTP Range resume, verifies SHA-256/SHA-512 checksums, falls back
- * directly to Google's official Antigravity CLI archive if GitHub bundle download fails,
- * and writes markers compatible with [RuntimeInstaller].
+ * High-speed runtime & agent installer:
+ * - Downloads Core + Agent bundles in parallel with 256 KB buffered HTTP Range resume.
+ * - Verifies SHA-256 / SHA-512 checksums.
+ * - Falls back directly to Google's official Antigravity ARM64 tarball if GitHub bundle fails.
+ * - Uses lexical path validation so Ubuntu guest-absolute symlinks never break extraction.
+ * - Writes markers fully compatible with [RuntimeInstaller].
  */
 internal object ForgeRuntimeManager {
     private const val RELEASE_BASE =
@@ -82,7 +84,7 @@ internal object ForgeRuntimeManager {
 
     val AGY_BUNDLE = ForgeBundleSpec(
         id = "agy",
-        label = "ANTIGRAVITY",
+        label = "AGY",
         fileName = "pocketdev-agy-arm64-2026.09.1.tar.zst",
         sha256 = "a659ab9188956fc4721ca86fb21b5118e0e489f47a5e02ae6b4f2fb423659d78",
         sizeBytes = 41_870_025L,
@@ -214,7 +216,7 @@ internal object ForgeRuntimeManager {
                 )
             }
 
-            emitDownload(if (needCore && needAgent) "CORE + ${agentBundle.label}" else if (needCore) "CORE" else agentBundle.label)
+            emitDownload(if (needCore && needAgent) "SYNC" else if (needCore) "CORE" else agentBundle.label)
 
             val (coreArchive, agentDownload) = coroutineScope {
                 val coreJob = if (needCore) {
@@ -222,7 +224,7 @@ internal object ForgeRuntimeManager {
                         obtainBundle(appContext, CORE_BUNDLE, downloads) { p ->
                             coreDownloaded.set(p.downloadedBytes)
                             coreSpeed.set(p.bytesPerSecond)
-                            emitDownload(if (needAgent) "CORE + ${agentBundle.label}" else "CORE")
+                            emitDownload(if (needAgent) "SYNC" else "CORE")
                         }
                     }
                 } else {
@@ -233,7 +235,7 @@ internal object ForgeRuntimeManager {
                         obtainAgentDownload(appContext, agent, agentBundle, downloads) { p ->
                             agentDownloaded.set(p.downloadedBytes)
                             agentSpeed.set(p.bytesPerSecond)
-                            emitDownload(if (needCore) "CORE + ${agentBundle.label}" else agentBundle.label)
+                            emitDownload(if (needCore) "SYNC" else agentBundle.label)
                         }
                     }
                 } else {
@@ -246,7 +248,7 @@ internal object ForgeRuntimeManager {
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.EXTRACTING,
                     activeTarget = targetId,
-                    stageLabel = "UNPACK CORE",
+                    stageLabel = "UNPACK",
                     fraction = 0.84f,
                     downloadedBytes = totalBytes,
                     totalBytes = totalBytes,
@@ -280,7 +282,7 @@ internal object ForgeRuntimeManager {
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.EXTRACTING,
                     activeTarget = targetId,
-                    stageLabel = "UNPACK ${agentBundle.label}",
+                    stageLabel = agentBundle.label,
                     fraction = 0.93f,
                     downloadedBytes = totalBytes,
                     totalBytes = totalBytes,
@@ -295,8 +297,8 @@ internal object ForgeRuntimeManager {
 
             writeResolver(rootfs)
             val updated = inspect(appContext)
-            check(updated.coreReady) { "Core runtime verification failed" }
-            check(isAgentReady(updated, agent)) { "${agentBundle.label} binary verification failed" }
+            check(updated.coreReady) { "Core verification failed" }
+            check(isAgentReady(updated, agent)) { "${agentBundle.label} verification failed" }
 
             mutableInstallState.value = ForgeInstallSnapshot(
                 phase = ForgeInstallPhase.DONE,
@@ -365,7 +367,7 @@ internal object ForgeRuntimeManager {
             mutableInstallState.value = ForgeInstallSnapshot(
                 phase = ForgeInstallPhase.EXTRACTING,
                 activeTarget = targetId,
-                stageLabel = "UNPACK ${bundle.label}",
+                stageLabel = "UNPACK",
                 fraction = 0.92f,
                 downloadedBytes = bundle.sizeBytes,
                 totalBytes = bundle.sizeBytes,
@@ -431,7 +433,7 @@ internal object ForgeRuntimeManager {
             )
             return AgentDownload(officialTarGz, isOfficialAgyTarGz = true)
         }
-        throw primary.exceptionOrNull() ?: IllegalStateException("Could not download ${bundle.label}")
+        throw primary.exceptionOrNull() ?: IllegalStateException("Download failed: ${bundle.label}")
     }
 
     private fun extractOfficialAgyTarGz(archive: File, rootfs: File) {
@@ -467,10 +469,6 @@ internal object ForgeRuntimeManager {
         check(destination.canExecute()) { "Antigravity binary not executable" }
     }
 
-    /**
-     * Checks bundled APK assets only as a fast optional hit (never crashes online APKs),
-     * otherwise fetches via [FastDownloadEngine] from the public runtime release URL.
-     */
     private suspend fun obtainBundle(
         context: Context,
         bundle: ForgeBundleSpec,
@@ -619,18 +617,22 @@ internal object ForgeRuntimeManager {
     internal fun isMacosMetadata(path: String): Boolean =
         path.split('/').any { it.startsWith("._") || it == ".DS_Store" || it == "__MACOSX" }
 
+    /**
+     * Lexical path guard: blocks `..` traversal while safely permitting Ubuntu rootfs
+     * guest-absolute symlinks (e.g. `/etc/alternatives/...` -> `/usr/bin/...`) without
+     * resolving them against Android's host root.
+     */
     internal fun safeTarTarget(root: File, relativePath: String): File {
         val normalized = relativePath.replace('\\', '/').trimStart('/')
         require(normalized.isNotEmpty() && !normalized.split('/').any { it == ".." }) {
             "Unsafe archive path: $relativePath"
         }
-        val rootCanonical = root.canonicalFile.path + File.separator
-        val candidate = File(root, normalized)
-        val parentCanonical = candidate.parentFile?.canonicalFile?.path ?: root.canonicalFile.path
-        require(parentCanonical == root.canonicalFile.path || (parentCanonical + File.separator).startsWith(rootCanonical)) {
+        val rootPath = root.toPath().toAbsolutePath().normalize()
+        val resolved = rootPath.resolve(normalized).normalize()
+        require(resolved.startsWith(rootPath)) {
             "Archive path escaped root: $relativePath"
         }
-        return candidate
+        return resolved.toFile()
     }
 
     private fun ensureCompatibilityLinks(targetRootfs: File): Boolean {

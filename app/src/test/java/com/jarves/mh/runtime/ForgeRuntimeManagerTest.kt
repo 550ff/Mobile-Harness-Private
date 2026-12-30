@@ -1,5 +1,6 @@
 package com.jarves.mh.runtime
 
+import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -22,6 +23,20 @@ class ForgeRuntimeManagerTest {
             assertThrows(IllegalArgumentException::class.java) {
                 ForgeRuntimeManager.safeTarTarget(root, "usr/../../escape")
             }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun allowsChildPathsUnderGuestAbsoluteSymlinkDirectories() {
+        val root = Files.createTempDirectory("forge-tar-symlink").toFile()
+        try {
+            // Simulates Ubuntu's `/var/run -> /run` guest-absolute symlink without breaking extraction.
+            val varDir = File(root, "var").apply { mkdirs() }
+            Files.createSymbolicLink(File(varDir, "run").toPath(), File("/run").toPath())
+            val resolved = ForgeRuntimeManager.safeTarTarget(root, "var/run/lock")
+            assertTrue(resolved.toPath().startsWith(root.toPath().toAbsolutePath().normalize()))
         } finally {
             root.deleteRecursively()
         }

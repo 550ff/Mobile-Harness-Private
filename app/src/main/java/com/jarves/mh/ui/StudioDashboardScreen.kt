@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -37,24 +37,21 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -69,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.jarves.mh.BuildConfig
 import com.jarves.mh.model.AgentKind
+import com.jarves.mh.model.AndroidTemplate
 import com.jarves.mh.model.Project
 import com.jarves.mh.model.ProviderKind
 import com.jarves.mh.runtime.AntigravityAuthStatus
@@ -112,20 +111,34 @@ fun StudioDashboardScreen(
     onOpenTerminal: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val clipboard = LocalClipboardManager.current
     val activity = remember(context) { context.findComponentActivity() }
     val liveViewModel = remember(activity) {
         activity?.let { ViewModelProvider(it)[MainViewModel::class.java] }
     }
     val runtime by ForgeRuntimeManager.runtimeState.collectAsState()
+    val install by ForgeRuntimeManager.installState.collectAsState()
+    val gateway by FreeLlmApiController.snapshot.collectAsState()
 
     var showCreateProject by rememberSaveable { mutableStateOf(false) }
     var projectName by rememberSaveable { mutableStateOf("") }
+    var selectedTemplate by rememberSaveable { mutableStateOf<AndroidTemplate?>(null) }
     var activeMacro by remember { mutableStateOf<PromptMacro?>(null) }
     var macroCopied by remember { mutableStateOf(false) }
     var intelByProject by remember { mutableStateOf<Map<String, WorkspaceIntel>>(emptyMap()) }
     var selectedHub by rememberSaveable {
         mutableStateOf(if (state.agentKind == AgentKind.ANTIGRAVITY) HomeAgentHub.AGY else HomeAgentHub.FREE)
+    }
+
+    val anyInstallActive = install.phase == ForgeInstallPhase.DOWNLOADING ||
+        install.phase == ForgeInstallPhase.EXTRACTING ||
+        gateway.phase == FreeLlmApiPhase.INSTALLING ||
+        gateway.phase == FreeLlmApiPhase.STARTING
+
+    DisposableEffect(anyInstallActive) {
+        view.keepScreenOn = anyInstallActive
+        onDispose { view.keepScreenOn = false }
     }
 
     val recentProjects = remember(state.projects) {
@@ -155,38 +168,54 @@ fun StudioDashboardScreen(
     if (showCreateProject) {
         AlertDialog(
             onDismissRequest = { showCreateProject = false },
-            containerColor = Color(0xFF0E0E0E),
+            containerColor = Color(0xFF141416),
             titleContentColor = Color.White,
-            textContentColor = Color(0xFF999999),
-            shape = RoundedCornerShape(16.dp),
-            title = { Text("New project", fontWeight = FontWeight.Bold) },
+            textContentColor = Color(0xFF8E8E93),
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("New Project", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = projectName,
-                    onValueChange = { projectName = it },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    placeholder = { Text("app") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = projectName,
+                        onValueChange = { projectName = it },
+                        singleLine = true,
+                        placeholder = { Text("Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TemplateChip("App", selectedTemplate == null) { selectedTemplate = null }
+                        TemplateChip("Compose", selectedTemplate == AndroidTemplate.COMPOSE) {
+                            selectedTemplate = AndroidTemplate.COMPOSE
+                        }
+                        TemplateChip("XML", selectedTemplate == AndroidTemplate.XML) {
+                            selectedTemplate = AndroidTemplate.XML
+                        }
+                    }
+                }
             },
             confirmButton = {
-                Button(
+                IosPrimaryPill(
+                    label = "Create",
+                    height = 44.dp,
                     enabled = projectName.isNotBlank(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     onClick = {
                         val name = projectName.trim()
+                        val tmpl = selectedTemplate
                         showCreateProject = false
                         projectName = ""
-                        onCreateProject(name)
+                        selectedTemplate = null
+                        if (tmpl != null && liveViewModel != null) {
+                            liveViewModel.createAndroidProject(name, tmpl)
+                        } else {
+                            onCreateProject(name)
+                        }
                     },
-                ) { Text("Create") }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showCreateProject = false }) {
-                    Text("Cancel", color = Color(0xFF888888))
+                    Text("Cancel", fontSize = 15.sp, color = Color(0xFF8E8E93))
                 }
             },
         )
@@ -198,55 +227,39 @@ fun StudioDashboardScreen(
                 activeMacro = null
                 macroCopied = false
             },
-            containerColor = Color(0xFF0E0E0E),
+            containerColor = Color(0xFF141416),
             contentColor = Color.White,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        macro.tag,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                        color = Color(0xFF888888),
-                    )
-                    Text(macro.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                DepthCard(cornerRadius = 12.dp, contentPadding = 12.dp) {
+                Text(macro.title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                DepthCard(cornerRadius = 18.dp, contentPadding = 16.dp) {
                     SelectionContainer {
                         Text(
                             macro.prompt,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = Color(0xFFE5E5E5),
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = Color(0xFFD1D1D6),
                         )
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
+                    IosPrimaryPill(
+                        label = if (macroCopied) "Copied" else "Copy",
+                        modifier = Modifier.weight(1f),
+                        height = 52.dp,
                         onClick = {
                             clipboard.setText(AnnotatedString(macro.prompt))
                             macroCopied = true
                         },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    ) {
-                        Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (macroCopied) "COPIED" else "COPY", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                    }
-                    OutlinedButton(
+                    )
+                    IosSecondaryPill(
+                        label = "Open",
+                        modifier = Modifier.weight(1f),
+                        height = 52.dp,
                         onClick = {
                             clipboard.setText(AnnotatedString(macro.prompt))
                             activeMacro = null
@@ -254,165 +267,146 @@ fun StudioDashboardScreen(
                             val target = recentProjects.firstOrNull()
                             if (target != null) onOpenProject(target) else onCreateQuickProject()
                         },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color(0xFF333333)),
-                    ) {
-                        Text("OPEN", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color.White)
-                    }
+                    )
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(22.dp))
             }
         }
     }
 
-    AmbientDepthBackground(intensity = 0.09f, showDots = true) {
+    AmbientDepthBackground(intensity = 0.08f, showDots = false) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Minimal Header
+            // 1. iOS Large Title Header
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "F",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 16.sp,
-                            color = Color.Black,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
                     Text(
-                        "FORGE",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 3.2.sp,
+                        "Forge",
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-1.0).sp,
                         color = Color.White,
                         modifier = Modifier.weight(1f),
                     )
-                    Surface(
-                        modifier = Modifier.clickable {
-                            if (state.agentKind != AgentKind.ANTIGRAVITY && liveViewModel != null) {
-                                liveViewModel.pingApi()
-                            } else {
-                                onOpenAgents()
-                            }
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (isLiveReady) Color.White else Color(0xFF141414),
-                        border = BorderStroke(1.dp, if (isLiveReady) Color.White else Color(0xFF2B2B2B)),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Box(
+                            modifier = Modifier
+                                .iosSpringClick {
+                                    if (state.agentKind != AgentKind.ANTIGRAVITY && liveViewModel != null) {
+                                        liveViewModel.pingApi()
+                                    } else {
+                                        onOpenAgents()
+                                    }
+                                }
+                                .clip(CircleShape)
+                                .background(if (isLiveReady) Color.White else Color(0xFF1C1C1E))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (isLiveReady) Color.Black else Color(0xFF707070)),
-                            )
-                            Text(
-                                if (isLiveReady) "READY" else "OFFLINE",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                color = if (isLiveReady) Color.Black else Color(0xFF9E9E9E),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isLiveReady) Color.Black else Color(0xFF8E8E93)),
+                                )
+                                Text(
+                                    if (isLiveReady) "Ready" else "Setup",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLiveReady) Color.Black else Color.White,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .iosSpringClick(onClick = onOpenSettings)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1C1C1E)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Settings, "Settings", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
             }
 
-            // Direct Action Row
+            // 2. Big Tactile Action Pills
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    IosPrimaryPill(
+                        label = "New",
+                        modifier = Modifier.weight(1f),
+                        height = 56.dp,
+                        leading = {
+                            Icon(Icons.Default.Add, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+                        },
+                        onClick = { showCreateProject = true },
+                    )
+                    IosSecondaryPill(
+                        label = "Chat",
+                        modifier = Modifier.weight(1f),
+                        height = 56.dp,
+                        onClick = onCreateQuickProject,
+                    )
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White)
-                            .clickable { showCreateProject = true },
+                            .size(56.dp)
+                            .iosSpringClick(onClick = onOpenTerminal)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1C1C1E))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Add, null, tint = Color.Black, modifier = Modifier.size(17.dp))
-                            Text("PROJECT", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp, color = Color.Black)
-                        }
-                    }
-                    DepthCard(
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        cornerRadius = 12.dp,
-                        elevated = true,
-                        contentPadding = 0.dp,
-                        onClick = onCreateQuickProject,
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("CHAT", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White)
-                        }
-                    }
-                    DepthCard(
-                        modifier = Modifier.size(46.dp),
-                        cornerRadius = 12.dp,
-                        elevated = true,
-                        contentPadding = 0.dp,
-                        onClick = onOpenTerminal,
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Terminal, "Terminal", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
+                        Icon(Icons.Default.Terminal, "Terminal", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
             }
 
-            // Primary Engine Hub
+            // 3. iOS Segmented Engine Switcher + Big Control Card
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF0E0E0E))
-                            .border(1.dp, Color(0xFF222222), RoundedCornerShape(10.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            .clip(CircleShape)
+                            .background(Color(0xFF141416))
+                            .border(1.dp, Color(0xFF242426), CircleShape)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        HubSegment("ANTIGRAVITY", selectedHub == HomeAgentHub.AGY, Modifier.weight(1f)) {
+                        IosSegmentPill("AGY", selectedHub == HomeAgentHub.AGY, Modifier.weight(1f)) {
                             selectedHub = HomeAgentHub.AGY
                         }
-                        HubSegment("FREELLMAPI", selectedHub == HomeAgentHub.FREE, Modifier.weight(1f)) {
+                        IosSegmentPill("FreeLLM", selectedHub == HomeAgentHub.FREE, Modifier.weight(1f)) {
                             selectedHub = HomeAgentHub.FREE
                         }
                     }
 
                     when (selectedHub) {
-                        HomeAgentHub.AGY -> AntigravityDepthCard(
+                        HomeAgentHub.AGY -> AntigravityIosCard(
                             state = state,
                             agyReady = runtime.agyReady,
                             liveViewModel = liveViewModel,
                             onOpenAgents = onOpenAgents,
                         )
-                        HomeAgentHub.FREE -> FreeLlmDepthCard(
+                        HomeAgentHub.FREE -> FreeLlmIosCard(
                             state = state,
                             claudeReady = runtime.claudeReady,
                             dshReady = runtime.dshReady,
@@ -424,80 +418,81 @@ fun StudioDashboardScreen(
                 }
             }
 
-            // Minimal Usage Strip (only when data exists)
+            // 4. Big Usage Numbers (shown only when real usage exists)
             val usage = state.activeTaskUsage.takeIf { state.isRunning && it.hasUsage } ?: state.lastTaskUsage
             if (usage != null) {
                 item {
                     val totalInput = usage.inputTokens + usage.cachedInputTokens + usage.cacheWriteInputTokens
                     val cachePct = if (totalInput > 0L) ((usage.cachedInputTokens * 100L) / totalInput).toInt() else 0
-                    DepthCard(cornerRadius = 14.dp, contentPadding = 14.dp) {
+                    DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 20.dp) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            DashMetric(if (state.isRunning) "LIVE" else "TOKENS", usage.totalTokens.toString())
-                            DashMetric("CACHE", if (usage.cacheReadReported) "$cachePct%" else "—")
-                            DashMetric("COST", usage.costUsd?.let { String.format(Locale.US, "$%.4f", it) } ?: "—")
+                            BigStat(if (state.isRunning) "Live" else "Tokens", usage.totalTokens.toString())
+                            BigStat("Cache", if (usage.cacheReadReported) "$cachePct%" else "—")
+                            BigStat("Cost", usage.costUsd?.let { String.format(Locale.US, "$%.4f", it) } ?: "—")
                         }
                     }
                 }
             }
 
-            // Prompt Macro Chips
+            // 5. Big Clean Prompt Pills
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ForgeWorkspaceIntel.codingMacros, key = { it.id }) { macro ->
-                        DepthCard(
-                            cornerRadius = 10.dp,
-                            contentPadding = 0.dp,
-                            onClick = {
-                                macroCopied = false
-                                activeMacro = macro
-                            },
+                        Box(
+                            modifier = Modifier
+                                .iosSpringClick {
+                                    macroCopied = false
+                                    activeMacro = macro
+                                }
+                                .clip(CircleShape)
+                                .background(Color(0xFF141416))
+                                .border(1.dp, Color(0xFF262629), CircleShape)
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
                         ) {
                             Text(
-                                macro.tag,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                                color = Color(0xFFD8D8D8),
+                                macro.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
                             )
                         }
                     }
                 }
             }
 
-            // Recent Work
+            // 6. Big Workspaces List
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            "WORKSPACES  ·  ${state.projects.size}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
+                            "Projects",
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp,
-                            color = Color(0xFF707070),
+                            letterSpacing = (-0.4).sp,
+                            color = Color.White,
                         )
                         Text(
-                            "ALL",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp,
-                            color = Color.White,
-                            modifier = Modifier.clickable(onClick = onOpenProjects).padding(vertical = 2.dp),
+                            "All",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF8E8E93),
+                            modifier = Modifier
+                                .iosSpringClick(onClick = onOpenProjects)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }
 
                     if (recentProjects.isEmpty()) {
                         DepthCard(
                             modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 14.dp,
-                            contentPadding = 22.dp,
+                            cornerRadius = 24.dp,
+                            elevated = true,
+                            contentPadding = 26.dp,
                             onClick = { showCreateProject = true },
                         ) {
                             Row(
@@ -505,23 +500,23 @@ fun StudioDashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Icon(Icons.Default.FolderOpen, null, tint = Color(0xFF777777), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("CREATE FIRST PROJECT", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFFB5B5B5), letterSpacing = 1.sp)
+                                Text("New Project", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                             }
                         }
                     } else {
-                        DepthCard(cornerRadius = 14.dp, contentPadding = 0.dp) {
+                        DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 0.dp) {
                             recentProjects.forEachIndexed { index, project ->
-                                ProjectCompactRow(
+                                ProjectIosRow(
                                     project = project,
                                     intel = intelByProject[project.id],
                                     onClick = { onOpenProject(project) },
                                 )
                                 if (index != recentProjects.lastIndex) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(start = 48.dp),
-                                        color = Color(0xFF1A1A1A),
+                                        modifier = Modifier.padding(start = 62.dp),
+                                        color = Color(0xFF222225),
                                     )
                                 }
                             }
@@ -530,47 +525,40 @@ fun StudioDashboardScreen(
                 }
             }
 
-            // Ultra-Compact Footer Rail
+            // 7. Quiet Footer Pill
             item {
-                val updateText = when (state.appUpdateStatus) {
-                    AppUpdateStatus.CHECKING -> "…"
-                    AppUpdateStatus.AVAILABLE -> "UPDATE"
-                    AppUpdateStatus.UP_TO_DATE -> "CURRENT"
+                val updateLabel = when (state.appUpdateStatus) {
+                    AppUpdateStatus.CHECKING -> "Checking"
+                    AppUpdateStatus.AVAILABLE -> "Update"
+                    AppUpdateStatus.UP_TO_DATE -> "Latest"
                     else -> "v${BuildConfig.VERSION_NAME}"
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StatusChip("CORE", runtime.coreReady)
-                        StatusChip("AGY", runtime.agyReady)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FooterDot("Core", runtime.coreReady)
+                        FooterDot("AGY", runtime.agyReady)
                         Text(
                             ForgeWorkspaceIntel.formatBytes(runtime.freeStorageBytes),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            color = Color(0xFF666666),
+                            fontSize = 12.sp,
+                            color = Color(0xFF636366),
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            updateText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF999999),
-                            modifier = Modifier.clickable { liveViewModel?.checkForAppUpdate(force = true) },
-                        )
-                        Text(
-                            "SET",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.clickable(onClick = onOpenSettings),
-                        )
-                    }
+                    Text(
+                        updateLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF8E8E93),
+                        modifier = Modifier
+                            .iosSpringClick { liveViewModel?.checkForAppUpdate(force = true) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
                 }
             }
         }
@@ -578,29 +566,46 @@ fun StudioDashboardScreen(
 }
 
 @Composable
-private fun HubSegment(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun IosSegmentPill(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
+            .iosSpringClick(pressedScale = 0.98f, onClick = onClick)
+            .clip(CircleShape)
             .background(if (selected) Color.White else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 1.2.sp,
-            color = if (selected) Color.Black else Color(0xFF7D7D7D),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            color = if (selected) Color.Black else Color(0xFF8E8E93),
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun AntigravityDepthCard(
+private fun TemplateChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .iosSpringClick(onClick = onClick)
+            .clip(CircleShape)
+            .background(if (selected) Color.White else Color(0xFF242426))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Color.Black else Color(0xFFD1D1D6),
+        )
+    }
+}
+
+@Composable
+private fun AntigravityIosCard(
     state: AppUiState,
     agyReady: Boolean,
     liveViewModel: MainViewModel?,
@@ -636,24 +641,20 @@ private fun AntigravityDepthCard(
         }
     }
 
-    val statusText = when {
-        isInstalling -> install.stageLabel.ifBlank { "INSTALLING" }
-        !agyReady -> if (installError != null) "FAILED" else "40 MB"
-        isSignedIn && isActive -> "ACTIVE"
-        isSignedIn -> "SIGNED IN"
-        auth.status == AntigravityAuthStatus.COMPLETING -> "VERIFYING"
-        !auth.authorizationUrl.isNullOrBlank() -> "PASTE CODE"
-        auth.status == AntigravityAuthStatus.ERROR -> "ERROR"
-        else -> "READY"
+    val bigHeadline = when {
+        isInstalling -> "${(install.fraction * 100f).toInt()}%"
+        !agyReady -> if (installError != null) "Failed" else "Antigravity"
+        isSignedIn && isActive -> "Active"
+        isSignedIn -> "Connected"
+        auth.status == AntigravityAuthStatus.COMPLETING -> "Verifying"
+        !auth.authorizationUrl.isNullOrBlank() -> "Paste Code"
+        auth.status == AntigravityAuthStatus.ERROR -> "Retry"
+        else -> "Sign In"
     }
 
-    val detailLine = when {
+    val shortSub = when {
         isInstalling -> buildString {
             append(ForgeWorkspaceIntel.formatBytes(install.downloadedBytes))
-            if (install.totalBytes > 0L) {
-                append(" / ")
-                append(ForgeWorkspaceIntel.formatBytes(install.totalBytes))
-            }
             if (install.bytesPerSecond > 0L) {
                 append(" · ")
                 append(ForgeWorkspaceIntel.formatBytes(install.bytesPerSecond))
@@ -661,64 +662,68 @@ private fun AntigravityDepthCard(
             }
         }
         installError != null -> installError
-        isSignedIn -> auth.accountEmail ?: "Google connected"
+        isSignedIn -> auth.accountEmail ?: "Google"
+        !agyReady -> "Google CLI · 40 MB"
         !auth.message.isNullOrBlank() -> auth.message
-        !agyReady -> "Google CLI · No API key"
-        else -> "Sign in with Google"
+        else -> "Google OAuth"
     }
 
     DepthCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 16.dp,
+        cornerRadius = 26.dp,
         elevated = true,
         highlighted = isSignedIn && isActive,
-        contentPadding = 16.dp,
+        contentPadding = 22.dp,
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    statusText,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
+                    bigHeadline,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.7).sp,
                     color = Color.White,
+                    maxLines = 1,
                 )
                 Text(
-                    detailLine,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                    color = if (installError != null) Color.White else Color(0xFF8C8C8C),
-                    maxLines = 2,
+                    shortSub,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (installError != null) Color.White else Color(0xFF8E8E93),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            MonoStatusDot(active = isSignedIn && isActive, pulse = isInstalling, size = 8.dp)
+            MonoStatusDot(active = isSignedIn && isActive, pulse = isInstalling, size = 10.dp)
         }
 
         if (isInstalling) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             LinearProgressIndicator(
                 progress = { install.fraction.coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
                 color = Color.White,
-                trackColor = Color(0xFF222222),
+                trackColor = Color(0xFF262629),
             )
         }
 
         if (agyReady && !isSignedIn && !auth.authorizationUrl.isNullOrBlank()) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             OutlinedTextField(
                 value = oauthCode,
                 onValueChange = { oauthCode = it },
                 singleLine = true,
-                placeholder = { Text("Authorization code") },
+                placeholder = { Text("Code") },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
             )
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosPrimaryPill(
+                    label = "Submit",
+                    modifier = Modifier.weight(1f),
+                    height = 50.dp,
+                    enabled = oauthCode.isNotBlank() && liveViewModel != null,
                     onClick = {
                         val code = oauthCode.trim()
                         if (code.isNotEmpty() && liveViewModel != null) {
@@ -726,33 +731,40 @@ private fun AntigravityDepthCard(
                             oauthCode = ""
                         }
                     },
-                    enabled = oauthCode.isNotBlank() && liveViewModel != null,
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                ) { Text("SUBMIT", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Black) }
-                OutlinedButton(
+                )
+                IosSecondaryPill(
+                    label = "Open",
+                    height = 50.dp,
                     onClick = {
                         auth.authorizationUrl?.let { url ->
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                         }
                     },
-                    modifier = Modifier.height(42.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, Color(0xFF333333)),
-                ) { Text("URL", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color.White) }
+                )
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+        Spacer(Modifier.height(18.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IosPrimaryPill(
+                label = when {
+                    !agyReady -> if (installError != null) "Retry" else "Install"
+                    !isSignedIn -> "Sign In"
+                    !isActive -> "Use"
+                    else -> "Models"
+                },
+                modifier = Modifier.weight(1f),
+                height = 52.dp,
+                enabled = !isInstalling,
                 onClick = {
                     when {
                         !agyReady -> {
                             scope.launch {
                                 ForgeRuntimeManager.installSingleAgent(context, AgentKind.ANTIGRAVITY)
-                                    .onSuccess { liveViewModel?.selectAgent(AgentKind.ANTIGRAVITY) }
+                                    .onSuccess {
+                                        liveViewModel?.retryStartup()
+                                        liveViewModel?.selectAgent(AgentKind.ANTIGRAVITY)
+                                    }
                             }
                         }
                         !isSignedIn -> {
@@ -763,39 +775,20 @@ private fun AntigravityDepthCard(
                         else -> onOpenAgents()
                     }
                 },
-                enabled = !isInstalling,
-                modifier = Modifier.weight(1f).height(42.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-            ) {
-                Text(
-                    when {
-                        !agyReady -> if (installError != null) "RETRY" else "INSTALL"
-                        !isSignedIn -> "SIGN IN"
-                        !isActive -> "USE AGY"
-                        else -> "MANAGE"
-                    },
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
+            )
+            if (!isSignedIn || !isActive) {
+                IosSecondaryPill(
+                    label = "Models",
+                    height = 52.dp,
+                    onClick = onOpenAgents,
                 )
-            }
-            OutlinedButton(
-                onClick = onOpenAgents,
-                modifier = Modifier.height(42.dp),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, Color(0xFF2D2D2D)),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-            ) {
-                Text("MODELS", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color.White)
             }
         }
     }
 }
 
 @Composable
-private fun FreeLlmDepthCard(
+private fun FreeLlmIosCard(
     state: AppUiState,
     claudeReady: Boolean,
     dshReady: Boolean,
@@ -837,10 +830,10 @@ private fun FreeLlmDepthCard(
                         }
                         liveViewModel.finishOnboarding(result.profile, rawKey)
                     }
-                    feedback = "SYNCED · ${result.profile.model}"
+                    feedback = result.profile.model
                 }
-                is FreeLlmApiConnectResult.MissingKey -> feedback = "NO KEY YET"
-                is FreeLlmApiConnectResult.Failed -> feedback = result.reason.take(60)
+                is FreeLlmApiConnectResult.MissingKey -> feedback = "Start first"
+                is FreeLlmApiConnectResult.Failed -> feedback = result.reason.take(48)
             }
         }
     }
@@ -887,112 +880,123 @@ private fun FreeLlmDepthCard(
     }
 
     val busy = gateway.phase == FreeLlmApiPhase.INSTALLING || gateway.phase == FreeLlmApiPhase.STARTING
-    val statusText = when (gateway.phase) {
-        FreeLlmApiPhase.IDLE -> "INSTALL"
-        FreeLlmApiPhase.INSTALLING -> "BUILDING"
-        FreeLlmApiPhase.INSTALLED -> "READY"
-        FreeLlmApiPhase.STARTING -> "BOOTING"
-        FreeLlmApiPhase.RUNNING -> if (keySynced) "SYNCED" else "RUNNING"
-        FreeLlmApiPhase.ERROR -> "ERROR"
+    val bigHeadline = when (gateway.phase) {
+        FreeLlmApiPhase.IDLE -> "FreeLLM"
+        FreeLlmApiPhase.INSTALLING -> "Building"
+        FreeLlmApiPhase.INSTALLED -> "Ready"
+        FreeLlmApiPhase.STARTING -> "Starting"
+        FreeLlmApiPhase.RUNNING -> if (keySynced) "Synced" else "Live"
+        FreeLlmApiPhase.ERROR -> "Error"
     }
-    val detailLine = when {
+    val shortSub = when {
         feedback != null -> feedback.orEmpty()
         probeResult?.reachable == true -> "${probeResult!!.latencyMs} ms · ${probeResult!!.models.size} models"
-        gateway.error != null -> gateway.error!!.take(90)
+        gateway.error != null -> gateway.error!!.take(60)
         else -> "127.0.0.1:3001"
     }
 
     DepthCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 16.dp,
+        cornerRadius = 26.dp,
         elevated = true,
         highlighted = gateway.running,
-        contentPadding = 16.dp,
+        contentPadding = 22.dp,
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    statusText,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
+                    bigHeadline,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.7).sp,
                     color = Color.White,
+                    maxLines = 1,
                 )
                 Text(
-                    detailLine,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                    color = Color(0xFF8C8C8C),
-                    maxLines = 2,
+                    shortSub,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF8E8E93),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            MonoStatusDot(active = gateway.running, pulse = busy || probing, size = 8.dp)
+            MonoStatusDot(active = gateway.running, pulse = busy || probing, size = 10.dp)
         }
 
         if (busy || probing || claudeInstalling) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
                 color = Color.White,
-                trackColor = Color(0xFF222222),
+                trackColor = Color(0xFF262629),
             )
         }
 
         if (!claudeReady && !dshReady) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF141414))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1C1C1E))
+                    .iosSpringClick(enabled = !claudeInstalling) {
+                        scope.launch {
+                            ForgeRuntimeManager.installSingleAgent(context, AgentKind.CLAUDE_CODE)
+                                .onSuccess { liveViewModel?.retryStartup() }
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("CLAUDE RUNNER", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color(0xFF999999))
+                Text("Runner Required", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text(
-                    if (claudeInstalling) "…" else "GET",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Black,
+                    if (claudeInstalling) "${(install.fraction * 100f).toInt()}%" else "Install",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    modifier = Modifier.clickable(enabled = !claudeInstalling) {
-                        scope.launch {
-                            ForgeRuntimeManager.installSingleAgent(context, AgentKind.CLAUDE_CODE)
-                        }
-                    },
                 )
             }
         }
 
         probeResult?.models?.takeIf { it.isNotEmpty() }?.let { models ->
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 models.take(20).forEach { id ->
                     val current = state.provider.kind == ProviderKind.CUSTOM && state.provider.model == id
-                    Text(
-                        id,
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (current) Color.White else Color(0xFF151515))
-                            .clickable { syncLiveAgent(modelOverride = id) }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.5.sp,
-                        color = if (current) Color.Black else Color(0xFFD0D0D0),
-                    )
+                            .iosSpringClick { syncLiveAgent(modelOverride = id) }
+                            .clip(CircleShape)
+                            .background(if (current) Color.White else Color(0xFF1C1C1E))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            id,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (current) Color.Black else Color(0xFFD1D1D6),
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+        Spacer(Modifier.height(18.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IosPrimaryPill(
+                label = when {
+                    gateway.running -> "Stop"
+                    gateway.installed -> if (gateway.phase == FreeLlmApiPhase.ERROR) "Retry" else "Start"
+                    else -> "Install"
+                },
+                modifier = Modifier.weight(1f),
+                height = 52.dp,
+                enabled = !busy,
                 onClick = {
                     feedback = null
                     when {
@@ -1001,24 +1005,10 @@ private fun FreeLlmDepthCard(
                         else -> FreeLlmApiService.install(context, autoStart = true)
                     }
                 },
-                enabled = !busy,
-                modifier = Modifier.weight(1f).height(42.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-            ) {
-                Text(
-                    when {
-                        gateway.running -> "STOP"
-                        gateway.installed -> if (gateway.phase == FreeLlmApiPhase.ERROR) "RETRY" else "START"
-                        else -> "INSTALL"
-                    },
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
-                )
-            }
-            OutlinedButton(
+            )
+            IosSecondaryPill(
+                label = if (gateway.running) "Dash" else "Info",
+                height = 52.dp,
                 onClick = {
                     if (gateway.running) {
                         runCatching {
@@ -1028,65 +1018,58 @@ private fun FreeLlmDepthCard(
                         onOpenSettings()
                     }
                 },
-                modifier = Modifier.height(42.dp),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, Color(0xFF2D2D2D)),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-            ) {
-                Text(
-                    if (gateway.running) "DASH" else "INFO",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = Color.White,
-                )
-            }
+            )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MiniCmd("PROBE", enabled = !probing) { runProbe() }
-            if (gateway.running) MiniCmd("SYNC") { syncLiveAgent() }
-            MiniCmd(if (showLogs) "HIDE" else "LOG") { showLogs = !showLogs }
-            Spacer(Modifier.weight(1f))
-            MiniCmd("AGENTS", onClick = onOpenAgents)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                SubAction("Probe", enabled = !probing) { runProbe() }
+                if (gateway.running) SubAction("Sync") { syncLiveAgent() }
+                SubAction(if (showLogs) "Hide" else "Logs") { showLogs = !showLogs }
+            }
+            SubAction("Agents", onClick = onOpenAgents)
         }
 
         AnimatedVisibility(visible = showLogs) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = Color(0xFF1F1F1F))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = Color(0xFF242426))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf("server.log", "install.log").forEach { name ->
                         val active = selectedLog == name
-                        Text(
-                            name,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (active) Color.White else Color(0xFF151515))
-                                .clickable { selectedLog = name }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            color = if (active) Color.Black else Color(0xFF888888),
-                        )
+                                .iosSpringClick { selectedLog = name }
+                                .clip(CircleShape)
+                                .background(if (active) Color.White else Color(0xFF1C1C1E))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                if (name == "server.log") "Server" else "Install",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.Black else Color(0xFF8E8E93),
+                            )
+                        }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { refreshLog() }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(15.dp))
+                    IconButton(onClick = { refreshLog() }, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(17.dp))
                     }
                     IconButton(
                         onClick = { if (logTail.isNotBlank()) clipboard.setText(AnnotatedString(logTail)) },
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(30.dp),
                     ) {
-                        Icon(Icons.Default.ContentCopy, "Copy", tint = Color.White, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.ContentCopy, "Copy", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                     IconButton(
                         onClick = {
@@ -1097,27 +1080,27 @@ private fun FreeLlmDepthCard(
                                 logTail = ""
                             }
                         },
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(30.dp),
                     ) {
-                        Icon(Icons.Default.DeleteSweep, "Clear", tint = Color(0xFF777777), modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.DeleteSweep, "Clear", tint = Color(0xFF8E8E93), modifier = Modifier.size(17.dp))
                     }
                 }
                 val scroll = rememberScrollState()
                 LaunchedEffect(logTail.length) { scroll.scrollTo(scroll.maxValue) }
                 SelectionContainer {
                     Text(
-                        logTail.ifBlank { "Empty" },
+                        logTail.ifBlank { "No logs yet" },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp, max = 180.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF050505))
+                            .heightIn(min = 64.dp, max = 180.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF060608))
                             .verticalScroll(scroll)
-                            .padding(10.dp),
+                            .padding(12.dp),
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 9.5.sp,
-                        lineHeight = 13.5.sp,
-                        color = Color(0xFFCCCCCC),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = Color(0xFFD1D1D6),
                     )
                 }
             }
@@ -1126,7 +1109,7 @@ private fun FreeLlmDepthCard(
 }
 
 @Composable
-private fun ProjectCompactRow(
+private fun ProjectIosRow(
     project: Project,
     intel: WorkspaceIntel?,
     onClick: () -> Unit,
@@ -1134,90 +1117,87 @@ private fun ProjectCompactRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .iosSpringClick(pressedScale = 0.985f, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.Code, null, tint = Color(0xFFB8B8B8), modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(12.dp))
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0xFF1F1F22)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Code, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    project.name,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                intel?.stackLabel?.takeIf { it != "EMPTY" }?.let { tag ->
-                    Text(
-                        tag,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 8.5.sp,
-                        color = Color(0xFF7D7D7D),
-                    )
-                }
-            }
+            Text(
+                project.name,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             val meta = buildString {
+                intel?.stackLabel?.takeIf { it != "EMPTY" }?.let { append(it) }
                 intel?.gitBranch?.let {
-                    append("git:")
+                    if (isNotEmpty()) append(" · ")
                     append(it)
                 }
                 if (intel != null && intel.fileCount > 0) {
                     if (isNotEmpty()) append(" · ")
-                    append(intel.fileCount)
-                    append("f")
+                    append("${intel.fileCount} files")
                 }
             }
             if (meta.isNotEmpty()) {
                 Text(
                     meta,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.5.sp,
-                    color = Color(0xFF6B6B6B),
+                    fontSize = 12.sp,
+                    color = Color(0xFF8E8E93),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Icon(Icons.Default.ArrowForward, null, tint = Color(0xFF555555), modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Default.ArrowForward, null, tint = Color(0xFF48484A), modifier = Modifier.size(16.dp))
     }
 }
 
 @Composable
-private fun DashMetric(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.sp, color = Color(0xFF6D6D6D))
-        Text(value, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+private fun BigStat(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF8E8E93))
+        Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, color = Color.White)
     }
 }
 
 @Composable
-private fun StatusChip(label: String, ready: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        MonoStatusDot(active = ready, size = 5.dp)
+private fun FooterDot(label: String, ready: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        MonoStatusDot(active = ready, size = 6.dp)
         Text(
             label,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (ready) Color.White else Color(0xFF5E5E5E),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (ready) Color.White else Color(0xFF636366),
         )
     }
 }
 
 @Composable
-private fun MiniCmd(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SubAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
         label,
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick).padding(vertical = 2.dp),
-        fontFamily = FontFamily.Monospace,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp,
-        color = if (enabled) Color.White else Color(0xFF555555),
+        modifier = Modifier
+            .iosSpringClick(enabled = enabled, onClick = onClick)
+            .padding(vertical = 4.dp),
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (enabled) Color.White else Color(0xFF636366),
     )
 }
 
