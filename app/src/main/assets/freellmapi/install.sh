@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-UPSTREAM="https://github.com/tashfeenahmed/FreeLLMAPI.git"
+UPSTREAM_REPO="tashfeenahmed/FreeLLMAPI"
+UPSTREAM_GIT="https://github.com/${UPSTREAM_REPO}.git"
 PINNED_COMMIT="ca0a2741bad71fe6ca8b4f0e09ae6b918937d2fe"
+TARBALL_URL="https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${PINNED_COMMIT}"
 ROOT="/workspace/freellmapi"
 STAGE="/workspace/.freellmapi-installing"
+ARCHIVE="/workspace/.freellmapi-src.tar.gz"
+NPM_CACHE_DIR="/workspace/.npm-cache"
 
 if [ ! -d "$ROOT" ] && [ -d /workspace/freellmapi.previous ]; then
     mv /workspace/freellmapi.previous "$ROOT"
 fi
 
-# Avoid repeating a multi-minute source build when the exact pinned version
-# is already complete. A missing marker or output file still triggers repair.
+# Skip rebuilding when the exact pinned commit is already complete.
 if [ -f "$ROOT/.mobile-harness-version" ] &&
    [ "$(cat "$ROOT/.mobile-harness-version")" = "$PINNED_COMMIT" ] &&
    [ -s "$ROOT/server/dist/index.js" ] &&
@@ -34,11 +37,12 @@ retry() {
     done
 }
 
-clone_stage() {
-    # Always remove a partial stage directory before retrying git clone.
-    rm -rf "$STAGE"
-    git clone --filter=blob:none --no-checkout "$UPSTREAM" "$STAGE"
-}
+# Check free storage (warn below 900 MB, fail below 450 MB).
+AVAIL_KB="$(df -Pk /workspace 2>/dev/null | awk 'NR==2{print $4}' || echo 0)"
+if [ "${AVAIL_KB:-0}" -gt 0 ] && [ "$AVAIL_KB" -lt 460800 ]; then
+    echo "[MH] ERROR: Not enough free storage to install FreeLLMAPI (need at least 450 MB free)." >&2
+    exit 1
+fi
 
 echo "[MH] Checking Node.js and built-in SQLite"
 NODE_BIN="$(command -v node || true)"
@@ -56,10 +60,36 @@ if ! "$NODE_BIN" -e "if (Number(process.versions.node.split('.')[0]) < 22) { con
     exit 1
 fi
 
-echo "[MH] Downloading pinned FreeLLMAPI source"
-retry clone_stage
-retry git -C "$STAGE" fetch --depth=1 origin "$PINNED_COMMIT"
-git -C "$STAGE" checkout --detach FETCH_HEAD
+download_tarball() {
+    rm -f "$ARCHIVE"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 \
+            --speed-limit 10240 --speed-time 25 \
+            -o "$ARCHIVE" "$TARBALL_URL"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --tries=3 --timeout=25 -O "$ARCHIVE" "$TARBALL_URL"
+    else
+        return 127
+    fi
+}
+
+fetch_source() {
+    rm -rf "$STAGE"
+    mkdir -p "$STAGE"
+    echo "[MH] Downloading FreeLLMAPI source archive (fast path)"
+    if retry download_tarball; then
+        tar -xzf "$ARCHIVE" --strip-components=1 -C "$STAGE"
+        rm -f "$ARCHIVE"
+        return 0
+    fi
+    echo "[MH] Archive download unavailable; falling back to shallow Git fetch"
+    rm -rf "$STAGE" "$ARCHIVE"
+    git clone --filter=blob:none --no-checkout "$UPSTREAM_GIT" "$STAGE"
+    git -C "$STAGE" fetch --depth=1 origin "$PINNED_COMMIT"
+    git -C "$STAGE" checkout --detach FETCH_HEAD
+}
+
+fetch_source
 
 echo "[MH] Applying PRoot SQLite compatibility patch"
 cd "$STAGE"
@@ -103,8 +133,21 @@ for (const pkgPath of ['server/package.json', 'package.json']) {
 }
 NODE
 
+# Keep cache during retries so interrupted installs reuse downloaded tarballs.
+mkdir -p "$NPM_CACHE_DIR"
+export NPM_CONFIG_CACHE="$NPM_CACHE_DIR"
+
 echo "[MH] Installing ARM64 dependencies (skipping native better-sqlite3)"
-retry npm install --no-audit --no-fund --no-progress
+retry npm install \
+    --prefer-offline \
+    --maxsockets=6 \
+    --fetch-retries=5 \
+    --fetch-retry-mintimeout=2000 \
+    --fetch-retry-maxtimeout=15000 \
+    --fetch-timeout=60000 \
+    --no-audit \
+    --no-fund \
+    --no-progress
 
 echo "[MH] Building FreeLLMAPI server"
 if ! NODE_OPTIONS=--max-old-space-size=1024 npm run build -w server; then
@@ -122,9 +165,8 @@ test -s server/dist/index.js
 test -s client/dist/index.html
 printf '%s\n' "$PINNED_COMMIT" > .mobile-harness-version
 
-echo "[MH] Cleaning package cache and source metadata"
-rm -rf .git
-npm cache clean --force >/dev/null 2>&1 || true
+echo "[MH] Cleaning package cache and unused source files"
+rm -rf .git desktop docs "$NPM_CACHE_DIR" "$ARCHIVE"
 cd /workspace
 rm -rf freellmapi.previous
 if [ -d "$ROOT" ]; then mv "$ROOT" freellmapi.previous; fi

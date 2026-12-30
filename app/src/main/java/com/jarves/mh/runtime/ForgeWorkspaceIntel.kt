@@ -1,5 +1,6 @@
 package com.jarves.mh.runtime
 
+import android.os.StatFs
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -35,8 +36,17 @@ internal data class PromptMacro(
     val prompt: String,
 )
 
+internal data class SystemReadiness(
+    val coreInstalled: Boolean = false,
+    val agyBinaryPresent: Boolean = false,
+    val claudeBinaryPresent: Boolean = false,
+    val dshBinaryPresent: Boolean = false,
+    val freeLlmInstalled: Boolean = false,
+    val freeStorageBytes: Long = 0L,
+)
+
 /**
- * Lightweight, zero-subprocess workspace and gateway intelligence helpers
+ * Lightweight, zero-subprocess workspace, readiness, and gateway intelligence helpers
  * tailored for fast, low-memory operation on Android.
  */
 internal object ForgeWorkspaceIntel {
@@ -131,6 +141,30 @@ internal object ForgeWorkspaceIntel {
             logFile.writeText("")
             true
         }.getOrDefault(false)
+    }
+
+    fun inspectReadiness(filesDir: File): SystemReadiness {
+        val rootfs = File(filesDir, "runtime/ubuntu")
+        val coreOk = File(rootfs, "usr/bin/bash").isFile &&
+            File(rootfs, "usr/local/bin/node").isFile &&
+            File(rootfs, "usr/bin/git").isFile
+        val agyPresent = File(rootfs, "usr/local/bin/agy").isFile ||
+            File(rootfs, "root/.local/bin/agy").isFile ||
+            File(rootfs, "root/.pocket-agy-version").isFile
+        val claudePresent = File(rootfs, "usr/local/bin/claude").isFile
+        val dshPresent = File(rootfs, "root/.pocket-dsh-version").isFile
+        val freeLlmHome = File(filesDir, "freellmapi/freellmapi")
+        val freeLlmInstalled = File(freeLlmHome, "server/dist/index.js").isFile &&
+            File(freeLlmHome, "client/dist/index.html").isFile
+        val freeBytes = runCatching { StatFs(filesDir.absolutePath).availableBytes }.getOrDefault(0L)
+        return SystemReadiness(
+            coreInstalled = coreOk,
+            agyBinaryPresent = agyPresent,
+            claudeBinaryPresent = claudePresent,
+            dshBinaryPresent = dshPresent,
+            freeLlmInstalled = freeLlmInstalled,
+            freeStorageBytes = freeBytes,
+        )
     }
 
     fun resolveProjectRoot(filesDir: File, projectId: String, rootPath: String): File {
@@ -273,14 +307,16 @@ internal object ForgeWorkspaceIntel {
         apiKey: String? = null,
         baseUrl: String = FreeLlmApiRuntimeConfig.API_URL,
     ): GatewayProbeResult {
-        val normalizedBase = baseUrl.trim().trimEnd('/')
+        val normalizedBase = FreeLlmApiRuntimeConfig.normalizeLoopbackUrl(baseUrl)
         val pingStart = System.nanoTime()
         val pingCode = try {
             val conn = URL(normalizedBase + FreeLlmApiRuntimeConfig.HEALTH_PATH)
                 .openConnection(Proxy.NO_PROXY) as HttpURLConnection
             conn.connectTimeout = PING_CONNECT_TIMEOUT_MS
             conn.readTimeout = PING_READ_TIMEOUT_MS
+            conn.useCaches = false
             conn.requestMethod = "GET"
+            conn.setRequestProperty("Connection", "close")
             try {
                 conn.responseCode
             } finally {
@@ -305,11 +341,13 @@ internal object ForgeWorkspaceIntel {
         // Fetch /v1/models without anthropic-version so FreeLLMAPI returns its full OpenAI catalog.
         var modelsStatus = 0
         val models = try {
-            val conn = URL("$normalizedBase/v1/models")
+            val conn = URL(normalizedBase + FreeLlmApiRuntimeConfig.MODELS_PATH)
                 .openConnection(Proxy.NO_PROXY) as HttpURLConnection
             conn.connectTimeout = PING_CONNECT_TIMEOUT_MS
             conn.readTimeout = MODELS_READ_TIMEOUT_MS
+            conn.useCaches = false
             conn.requestMethod = "GET"
+            conn.setRequestProperty("Connection", "close")
             apiKey?.trim()?.takeIf { it.isNotEmpty() }?.let { key ->
                 conn.setRequestProperty("Authorization", "Bearer $key")
             }

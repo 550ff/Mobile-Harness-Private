@@ -52,7 +52,11 @@ data class FreeLlmApiSnapshot(
 )
 
 sealed interface FreeLlmApiConnectResult {
-    data class Connected(val keyMasked: String, val reusedExisting: Boolean) : FreeLlmApiConnectResult
+    data class Connected(
+        val keyMasked: String,
+        val reusedExisting: Boolean,
+        val profile: ProviderProfile,
+    ) : FreeLlmApiConnectResult
     data class MissingKey(val reason: String) : FreeLlmApiConnectResult
     data class Failed(val reason: String) : FreeLlmApiConnectResult
 }
@@ -60,6 +64,10 @@ sealed interface FreeLlmApiConnectResult {
 object FreeLlmApiController {
     private val mutableSnapshot = MutableStateFlow(FreeLlmApiSnapshot())
     val snapshot: StateFlow<FreeLlmApiSnapshot> = mutableSnapshot.asStateFlow()
+
+    /** Increments whenever FreeLLMAPI finishes auto-linking its unified key so the UI syncs live. */
+    private val mutableAutoLinkRevision = MutableStateFlow(0L)
+    val autoLinkRevision: StateFlow<Long> = mutableAutoLinkRevision.asStateFlow()
 
     private val startGeneration = AtomicLong(0L)
     @Volatile internal var lastErrorGeneration: Long = 0L
@@ -95,7 +103,7 @@ object FreeLlmApiController {
         )
     }
 
-    /** Call on a background thread (Dispatchers.IO) to detect an already-running gateway on port 3001. */
+    /** Call off the main thread (Dispatchers.IO) to detect a live gateway on 127.0.0.1:3001. */
     fun checkAndSyncHealth(context: Context): Boolean {
         val healthy = FreeLlmApiService.isGatewayHealthy()
         externalRunning = healthy && gatewayProcess?.isAlive != true
@@ -145,10 +153,20 @@ object FreeLlmApiController {
         }.getOrNull()?.takeIf(FreeLlmApiRuntimeConfig::isValidUnifiedKey)
     }
 
-    /**
-     * Checks whether the embedded FreeLLMAPI unified key is already saved as the active
-     * Custom API credential without exposing the full secret.
-     */
+    /** Retries briefly after startup so SQLite WAL creation/flush never causes a false miss. */
+    suspend fun awaitUnifiedApiKey(
+        context: Context,
+        attempts: Int = 6,
+        delayMs: Long = 350L,
+    ): String? {
+        repeat(attempts) { attempt ->
+            readUnifiedApiKey(context)?.let { return it }
+            if (attempt < attempts - 1) delay(delayMs)
+        }
+        return null
+    }
+
+    /** Checks whether the embedded FreeLLMAPI unified key is active in Custom API storage. */
     fun isAutoConnected(context: Context): Boolean {
         val key = readUnifiedApiKey(context) ?: return false
         val saved = runCatching { ApiKeyVault(context).get(ProviderKind.CUSTOM.name) }.getOrNull()
@@ -156,13 +174,17 @@ object FreeLlmApiController {
     }
 
     /**
-     * Automatically imports FreeLLMAPI's unified API key into Android Keystore-backed
-     * storage and points the active agent's Custom API profile at 127.0.0.1:3001.
+     * Imports FreeLLMAPI's unified API key into Android Keystore-backed storage and writes
+     * an IPv4-normalized Custom API profile targeting `http://127.0.0.1:3001`.
      */
-    fun autoConnectAgent(context: Context): FreeLlmApiConnectResult {
+    fun autoConnectAgent(
+        context: Context,
+        modelOverride: String? = null,
+        backgroundModelOverride: String? = null,
+    ): FreeLlmApiConnectResult {
         val key = readUnifiedApiKey(context)
             ?: return FreeLlmApiConnectResult.MissingKey(
-                "Start FreeLLMAPI once so it creates its unified key, then tap Connect.",
+                "Start FreeLLMAPI once so it creates its unified key, then tap Auto-link.",
             )
         return runCatching {
             val vault = ApiKeyVault(context)
@@ -175,16 +197,23 @@ object FreeLlmApiController {
                 vault.activate(ProviderKind.CUSTOM.name, created.id)
             }
             val prefs = AppPreferences(context)
-            val agent = runCatching { AgentKind.valueOf(prefs.agentKind) }.getOrDefault(AgentKind.CLAUDE_CODE)
+            val storedAgent = runCatching { AgentKind.valueOf(prefs.agentKind) }.getOrDefault(AgentKind.CLAUDE_CODE)
+            val targetAgent = if (storedAgent == AgentKind.ANTIGRAVITY) AgentKind.CLAUDE_CODE else storedAgent
+            val selectedModel = modelOverride?.trim()?.takeIf(String::isNotEmpty)
+                ?: FreeLlmApiRuntimeConfig.DEFAULT_MODEL_ALIAS
+            val selectedBackground = backgroundModelOverride?.trim()?.takeIf(String::isNotEmpty)
+                ?: FreeLlmApiRuntimeConfig.DEFAULT_BACKGROUND_MODEL_ALIAS
             val profile = ProviderProfile(
                 kind = ProviderKind.CUSTOM,
                 baseUrl = FreeLlmApiRuntimeConfig.API_URL,
-                model = FreeLlmApiRuntimeConfig.DEFAULT_MODEL_ALIAS,
+                model = selectedModel,
                 hasSecret = true,
-                backgroundModel = FreeLlmApiRuntimeConfig.DEFAULT_BACKGROUND_MODEL_ALIAS,
+                dshApi = "anthropic-messages",
+                backgroundModel = selectedBackground,
             )
-            prefs.saveProvider(profile, agent)
-            FreeLlmApiConnectResult.Connected(maskKey(key), reused)
+            prefs.saveProvider(profile, targetAgent)
+            mutableAutoLinkRevision.value += 1L
+            FreeLlmApiConnectResult.Connected(maskKey(key), reused, profile)
         }.getOrElse { error ->
             FreeLlmApiConnectResult.Failed(error.message?.take(200) ?: "Could not save FreeLLMAPI key.")
         }
@@ -244,14 +273,14 @@ class FreeLlmApiService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopGateway()
-            ACTION_INSTALL -> beginInstall()
+            ACTION_INSTALL -> beginInstall(autoStart = intent.getBooleanExtra(EXTRA_AUTO_START, true))
             ACTION_START, null -> beginStart()
             else -> stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
-    private fun beginInstall() {
+    private fun beginInstall(autoStart: Boolean) {
         if (operationJob?.isActive == true || serverProcess?.isAlive == true) return
         startForeground(NOTIFICATION_ID, notification("Preparing FreeLLMAPI installation"))
         acquireWakeLock()
@@ -262,6 +291,7 @@ class FreeLlmApiService : Service() {
             FreeLlmApiSnapshot(phase = FreeLlmApiPhase.INSTALLING, message = "Checking the embedded Linux runtime…"),
         )
         operationJob = scope.launch {
+            var installSucceeded = false
             try {
                 check(installer.isInstalled()) {
                     "Install the Forge Studio Linux runtime first, then install FreeLLMAPI here."
@@ -288,7 +318,7 @@ class FreeLlmApiService : Service() {
                     this@FreeLlmApiService,
                     FreeLlmApiSnapshot(
                         phase = FreeLlmApiPhase.INSTALLING,
-                        message = "Downloading source, installing dependencies and building the dashboard…",
+                        message = "Downloading archive, installing packages, and building dashboard…",
                     ),
                 )
                 withTimeout(INSTALL_TIMEOUT_MS) {
@@ -306,15 +336,18 @@ class FreeLlmApiService : Service() {
                 }
                 log.delete()
                 script.delete()
+                installSucceeded = true
                 FreeLlmApiController.update(
                     this@FreeLlmApiService,
                     FreeLlmApiSnapshot(
                         phase = FreeLlmApiPhase.INSTALLED,
                         installed = true,
-                        message = "Installed · ready to start",
+                        message = if (autoStart) "Installed · booting gateway automatically…" else "Installed · ready to start",
                     ),
                 )
-                showResult("FreeLLMAPI installed", "The local gateway is ready. Start it from Home or Settings.")
+                if (!autoStart) {
+                    showResult("FreeLLMAPI installed", "The local gateway is ready. Start it from Home or Settings.")
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -328,11 +361,17 @@ class FreeLlmApiService : Service() {
             } finally {
                 installProcess?.takeIf { it.isAlive }?.destroyForcibly()
                 installProcess = null
-                FreeLlmApiController.serviceActive = false
-                FreeLlmApiController.refresh(this@FreeLlmApiService)
-                releaseWakeLock()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                operationJob = null
+                if (installSucceeded && autoStart) {
+                    // Chain straight into gateway boot so installation is genuinely one-tap.
+                    beginStart()
+                } else {
+                    FreeLlmApiController.serviceActive = false
+                    FreeLlmApiController.refresh(this@FreeLlmApiService)
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
     }
@@ -351,6 +390,14 @@ class FreeLlmApiService : Service() {
             try {
                 if (isGatewayHealthy()) {
                     FreeLlmApiController.externalRunning = true
+                    runCatching {
+                        FreeLlmApiController.awaitUnifiedApiKey(this@FreeLlmApiService)
+                        if (!FreeLlmApiController.isAutoConnected(this@FreeLlmApiService) &&
+                            ApiKeyVault(this@FreeLlmApiService).get(ProviderKind.CUSTOM.name).isNullOrBlank()
+                        ) {
+                            FreeLlmApiController.autoConnectAgent(this@FreeLlmApiService)
+                        }
+                    }
                     FreeLlmApiController.update(
                         this@FreeLlmApiService,
                         FreeLlmApiSnapshot(
@@ -395,10 +442,19 @@ class FreeLlmApiService : Service() {
                 serverProcess = process
                 FreeLlmApiController.gatewayProcess = process
                 FreeLlmApiController.externalRunning = false
+
+                val startTime = System.currentTimeMillis()
                 val ready = withTimeout(START_TIMEOUT_MS) {
                     while (isActive && process.isAlive) {
                         if (isHealthy()) return@withTimeout true
-                        delay(600)
+                        val elapsed = System.currentTimeMillis() - startTime
+                        delay(
+                            when {
+                                elapsed < 10_000L -> 250L
+                                elapsed < 30_000L -> 500L
+                                else -> 1_000L
+                            },
+                        )
                     }
                     false
                 }
@@ -408,8 +464,10 @@ class FreeLlmApiService : Service() {
                     }
                     "FreeLLMAPI did not start: $detail"
                 }
-                // Best-effort auto-link if the user hasn't configured Custom API yet.
+
+                // Wait briefly for SQLite key creation/WAL flush, then auto-link if Custom API has no key yet.
                 runCatching {
+                    FreeLlmApiController.awaitUnifiedApiKey(this@FreeLlmApiService)
                     if (!FreeLlmApiController.isAutoConnected(this@FreeLlmApiService) &&
                         ApiKeyVault(this@FreeLlmApiService).get(ProviderKind.CUSTOM.name).isNullOrBlank()
                     ) {
@@ -613,6 +671,7 @@ class FreeLlmApiService : Service() {
         const val ACTION_INSTALL = "com.jarves.mh.FREELLMAPI_INSTALL"
         const val ACTION_START = "com.jarves.mh.FREELLMAPI_START"
         const val ACTION_STOP = "com.jarves.mh.FREELLMAPI_STOP"
+        const val EXTRA_AUTO_START = "auto_start_after_install"
         private const val CHANNEL_ID = "freellmapi-gateway"
         private const val NOTIFICATION_ID = 61
         private const val RESULT_NOTIFICATION_ID = 62
@@ -620,10 +679,12 @@ class FreeLlmApiService : Service() {
         private const val START_TIMEOUT_MS = 120_000L
         private const val MAX_WAKE_LOCK_MS = 6L * 60L * 60L * 1000L
 
-        fun install(context: Context) {
+        fun install(context: Context, autoStart: Boolean = true) {
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, FreeLlmApiService::class.java).setAction(ACTION_INSTALL),
+                Intent(context, FreeLlmApiService::class.java)
+                    .setAction(ACTION_INSTALL)
+                    .putExtra(EXTRA_AUTO_START, autoStart),
             )
         }
 
@@ -644,7 +705,7 @@ class FreeLlmApiService : Service() {
             if (isGatewayHealthy()) return
             FreeLlmApiController.refresh(appContext)
             check(FreeLlmApiController.isInstalled(appContext)) {
-                "Embedded FreeLLMAPI is not installed. Tap Install FreeLLMAPI on Home or open Settings → FreeLLMAPI."
+                "Embedded FreeLLMAPI is not installed. Tap Install on Home or open Settings → FreeLLMAPI."
             }
             val generation = FreeLlmApiController.prepareStartRequest(appContext)
             ContextCompat.startForegroundService(
@@ -659,7 +720,7 @@ class FreeLlmApiService : Service() {
                     ) {
                         error(current.error ?: "FreeLLMAPI could not start.")
                     }
-                    delay(500)
+                    delay(400)
                 }
             }
         }
@@ -669,7 +730,9 @@ class FreeLlmApiService : Service() {
                 .openConnection(Proxy.NO_PROXY) as HttpURLConnection
             connection.connectTimeout = 2_000
             connection.readTimeout = 2_500
+            connection.useCaches = false
             connection.requestMethod = "GET"
+            connection.setRequestProperty("Connection", "close")
             try {
                 connection.responseCode in 200..299
             } finally {

@@ -19,6 +19,33 @@ class FreeLlmApiRuntimeConfigTest {
     }
 
     @Test
+    fun normalizesLoopbackUrlsToIpv4() {
+        assertEquals("http://127.0.0.1:3001", FreeLlmApiRuntimeConfig.normalizeLoopbackUrl("http://localhost:3001/"))
+        assertEquals("http://127.0.0.1:3001/v1", FreeLlmApiRuntimeConfig.normalizeLoopbackUrl("http://[::1]:3001/v1/"))
+        assertEquals("https://api.groq.com/openai/v1", FreeLlmApiRuntimeConfig.normalizeLoopbackUrl("https://api.groq.com/openai/v1/"))
+    }
+
+    @Test
+    fun selectsPreferredModelAliasFromCatalog() {
+        assertEquals(
+            "claude-sonnet-4-5",
+            FreeLlmApiRuntimeConfig.preferredModelAlias(listOf("llama-3.3", "claude-sonnet-4-5")),
+        )
+        assertEquals(
+            "custom-sonnet-proxy",
+            FreeLlmApiRuntimeConfig.preferredModelAlias(listOf("alpha", "custom-sonnet-proxy")),
+        )
+        assertEquals(
+            "first-model",
+            FreeLlmApiRuntimeConfig.preferredModelAlias(listOf("first-model", "second-model")),
+        )
+        assertEquals(
+            FreeLlmApiRuntimeConfig.DEFAULT_MODEL_ALIAS,
+            FreeLlmApiRuntimeConfig.preferredModelAlias(emptyList()),
+        )
+    }
+
+    @Test
     fun gatewayUsesLoopbackAndBuiltInNodeSqlite() {
         val environment = FreeLlmApiRuntimeConfig.serverEnvironment("a".repeat(64))
         assertEquals("127.0.0.1", environment["HOST"])
