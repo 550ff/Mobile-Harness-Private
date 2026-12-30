@@ -2,263 +2,262 @@ package com.jarves.mh.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// BRAND COLORS — Core palette
+// MONOCHROME PALETTE — Pure Black & White System (Legacy token names preserved)
+// Neutral midpoint values keep legacy hardcoded tints readable on both themes.
 // ═══════════════════════════════════════════════════════════════════════════════
-val PocketOrange = Color(0xFF8EA4FF)
-val PocketOrangeDeep = Color(0xFF667FE3)
-val PocketOrangeLight = Color(0xFFBCC8FF)
-val PocketBlue = Color(0xFF64D8C6)
-val PocketBlueLight = Color(0xFFA5EEE3)
-val PocketGreen = Color(0xFF75DDB8)
-val PocketGreenLight = Color(0xFFB0F0D5)
-val PocketRed = Color(0xFFFF718A)
-val PocketPurple = Color(0xFFC6A5FF)
-val PocketYellow = Color(0xFFF5C66B)
+val PocketOrange = Color(0xFF808080)
+val PocketOrangeDeep = Color(0xFF525252)
+val PocketOrangeLight = Color(0xFFD4D4D4)
+val PocketBlue = Color(0xFFA3A3A3)
+val PocketBlueLight = Color(0xFFE5E5E5)
+val PocketGreen = Color(0xFFB5B5B5)
+val PocketGreenLight = Color(0xFFE5E5E5)
+val PocketRed = Color(0xFF999999)
+val PocketPurple = Color(0xFF8F8F8F)
+val PocketYellow = Color(0xFFC2C2C2)
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// SEMANTIC COLOR ROLES — Dark theme (primary)
+// SEMANTIC COLOR ROLES — True OLED Black & Crisp White (Dark primary)
 // ═══════════════════════════════════════════════════════════════════════════════
 private val DarkColors = darkColorScheme(
-    // Primary — Brand orange
-    primary = PocketOrange,
-    onPrimary = Color(0xFF10172A),
-    primaryContainer = Color(0xFF25345D),
-    onPrimaryContainer = Color(0xFFE1E8FF),
+    primary = Color(0xFFFFFFFF),
+    onPrimary = Color(0xFF000000),
+    primaryContainer = Color(0xFF1A1A1A),
+    onPrimaryContainer = Color(0xFFFFFFFF),
 
-    // Secondary — Brand blue
-    secondary = PocketBlue,
-    onSecondary = Color(0xFF082B2A),
-    secondaryContainer = Color(0xFF173C3B),
-    onSecondaryContainer = Color(0xFFD0F6F0),
+    secondary = Color(0xFFD4D4D4),
+    onSecondary = Color(0xFF000000),
+    secondaryContainer = Color(0xFF161616),
+    onSecondaryContainer = Color(0xFFF5F5F5),
 
-    // Tertiary — Brand green
-    tertiary = PocketGreen,
-    onTertiary = Color(0xFF073B2B),
-    tertiaryContainer = Color(0xFF174936),
-    onTertiaryContainer = Color(0xFFC8F8E4),
+    tertiary = Color(0xFFE5E5E5),
+    onTertiary = Color(0xFF000000),
+    tertiaryContainer = Color(0xFF141414),
+    onTertiaryContainer = Color(0xFFE5E5E5),
 
-    // Error
-    error = PocketRed,
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFF5A1D30),
-    onErrorContainer = Color(0xFFFFDCE5),
+    // High-contrast inverted monochrome error role (stays strictly B&W)
+    error = Color(0xFFF5F5F5),
+    onError = Color(0xFF000000),
+    errorContainer = Color(0xFF262626),
+    onErrorContainer = Color(0xFFFFFFFF),
 
-    // Background / Surface
-    background = Color(0xFF090F1A),       // Deeper, richer background
-    onBackground = Color(0xFFEAF0FA),
-    surface = Color(0xFF111A2A),          // Card/surface base
-    onSurface = Color(0xFFEAF0FA),
-    surfaceVariant = Color(0xFF19263A),   // Subtle variant
-    onSurfaceVariant = Color(0xFFA0AEC2),
-    surfaceContainer = Color(0xFF151F31), // Elevated surface
-    surfaceContainerLow = Color(0xFF101A2A),
-    surfaceContainerHigh = Color(0xFF1A2940),
-    surfaceContainerHighest = Color(0xFF20304A),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFF5F5F5),
+    surface = Color(0xFF0A0A0A),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF141414),
+    onSurfaceVariant = Color(0xFF8C8C8C),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF080808),
+    surfaceContainer = Color(0xFF101010),
+    surfaceContainerHigh = Color(0xFF171717),
+    surfaceContainerHighest = Color(0xFF202020),
 
-    // Outline
-    outline = Color(0xFF34445E),
-    outlineVariant = Color(0xFF26354C),
+    outline = Color(0xFF333333),
+    outlineVariant = Color(0xFF1F1F1F),
 
-    // Scrim / Shadow
     scrim = Color(0xFF000000),
-    inverseSurface = Color(0xFFEAF0FA),
-    inverseOnSurface = Color(0xFF111A2A),
-    inversePrimary = Color(0xFF667FE3),
+    inverseSurface = Color(0xFFFFFFFF),
+    inverseOnSurface = Color(0xFF000000),
+    inversePrimary = Color(0xFF000000),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// SEMANTIC COLOR ROLES — Light theme
+// SEMANTIC COLOR ROLES — Pure Gallery White & Ink Black (Light)
 // ═══════════════════════════════════════════════════════════════════════════════
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF475FD8),
+    primary = Color(0xFF000000),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE3E9FF),
-    onPrimaryContainer = Color(0xFF18234D),
+    primaryContainer = Color(0xFFEDEDED),
+    onPrimaryContainer = Color(0xFF000000),
 
-    secondary = Color(0xFF087F78),
+    secondary = Color(0xFF333333),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFDDF4F0),
-    onSecondaryContainer = Color(0xFF082B2A),
+    secondaryContainer = Color(0xFFF2F2F2),
+    onSecondaryContainer = Color(0xFF111111),
 
-    tertiary = Color(0xFF1B8A5A),
+    tertiary = Color(0xFF525252),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFD2F5DD),
-    onTertiaryContainer = Color(0xFF073B2B),
+    tertiaryContainer = Color(0xFFF5F5F5),
+    onTertiaryContainer = Color(0xFF171717),
 
-    error = Color(0xFFDC2626),
+    error = Color(0xFF171717),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFE8E8),
-    onErrorContainer = Color(0xFF5A1D30),
+    errorContainer = Color(0xFFE5E5E5),
+    onErrorContainer = Color(0xFF000000),
 
-    background = Color(0xFFF7F9FC),
-    onBackground = Color(0xFF1A1D21),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF1A1D21),
-    surfaceVariant = Color(0xFFE9EEF7),
-    onSurfaceVariant = Color(0xFF5E6B80),
-    surfaceContainer = Color(0xFFEEF2F8),
-    surfaceContainerLow = Color(0xFFF8FAFD),
-    surfaceContainerHigh = Color(0xFFE5EBF4),
-    surfaceContainerHighest = Color(0xFFD9E1ED),
+    background = Color(0xFFFFFFFF),
+    onBackground = Color(0xFF0A0A0A),
+    surface = Color(0xFFFAFAFA),
+    onSurface = Color(0xFF0A0A0A),
+    surfaceVariant = Color(0xFFF2F2F2),
+    onSurfaceVariant = Color(0xFF666666),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFCFCFC),
+    surfaceContainer = Color(0xFFF5F5F5),
+    surfaceContainerHigh = Color(0xFFEEEEEE),
+    surfaceContainerHighest = Color(0xFFE5E5E5),
 
-    outline = Color(0xFFC7D0DF),
-    outlineVariant = Color(0xFFD7DFEB),
+    outline = Color(0xFFD4D4D4),
+    outlineVariant = Color(0xFFE6E6E6),
 
     scrim = Color(0xFF000000),
-    inverseSurface = Color(0xFF1A1D21),
-    inverseOnSurface = Color(0xFFF7F9FC),
-    inversePrimary = Color(0xFF8EA4FF),
+    inverseSurface = Color(0xFF0A0A0A),
+    inverseOnSurface = Color(0xFFFFFFFF),
+    inversePrimary = Color(0xFFFFFFFF),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// TYPOGRAPHY — Material 3 type scale with custom adjustments
+// TYPOGRAPHY — Tight architectural scale for high-density coding screens
 // ═══════════════════════════════════════════════════════════════════════════════
-val AppTypography = androidx.compose.material3.Typography(
-    displayLarge = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-        fontSize = 57.sp,
-        lineHeight = 64.sp,
-        letterSpacing = -0.25.sp,
+val AppTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = 52.sp,
+        lineHeight = 58.sp,
+        letterSpacing = (-1.0).sp,
     ),
-    displayMedium = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-        fontSize = 45.sp,
-        lineHeight = 52.sp,
-        letterSpacing = 0.sp,
+    displayMedium = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = 40.sp,
+        lineHeight = 46.sp,
+        letterSpacing = (-0.8).sp,
     ),
-    displaySmall = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-        letterSpacing = 0.sp,
-    ),
-
-    headlineLarge = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
-        lineHeight = 40.sp,
-        letterSpacing = 0.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.6).sp,
     ),
-    headlineMedium = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+    headlineLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
-        lineHeight = 36.sp,
-        letterSpacing = 0.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.5).sp,
     ),
-    headlineSmall = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+    headlineMedium = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        lineHeight = 32.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.4).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.3).sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+        letterSpacing = (-0.1).sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         letterSpacing = 0.sp,
     ),
-
-    titleLarge = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.sp,
     ),
-    titleMedium = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp,
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
+        letterSpacing = 0.sp,
     ),
-    titleSmall = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp,
-    ),
-
-    bodyLarge = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp,
-    ),
-    bodyMedium = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.25.sp,
-    ),
-    bodySmall = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.3.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.5.sp,
+        lineHeight = 14.sp,
         letterSpacing = 0.4.sp,
     ),
-
-    labelLarge = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    labelMedium = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp,
-    ),
-    labelSmall = androidx.compose.ui.text.TextStyle(
-        fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp,
-    ),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// SHAPES — Consistent corner radius system
+// SHAPES — Crisp minimalist geometry
 // ═══════════════════════════════════════════════════════════════════════════════
-val AppShapes = androidx.compose.material3.Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(18.dp),
 )
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// ELEVATION — Consistent elevation tokens
+// ELEVATION — Flat architectural hierarchy (hairline borders over heavy shadows)
 // ═══════════════════════════════════════════════════════════════════════════════
-val ElevationSm = 1.dp
-val ElevationMd = 2.dp
-val ElevationLg = 4.dp
-val ElevationXl = 8.dp
-val Elevation2xl = 16.dp
+val ElevationSm = 0.dp
+val ElevationMd = 0.dp
+val ElevationLg = 1.dp
+val ElevationXl = 2.dp
+val Elevation2xl = 4.dp
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// SPACING — Consistent spacing scale (4dp base)
+// SPACING — Consistent 4dp grid
 // ═══════════════════════════════════════════════════════════════════════════════
 val SpaceXs = 4.dp
 val SpaceSm = 8.dp
@@ -270,25 +269,25 @@ val Space3xl = 32.dp
 val Space4xl = 40.dp
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// RADIUS — Consistent border radius tokens
+// RADIUS — Crisp corner tokens
 // ═══════════════════════════════════════════════════════════════════════════════
 val RadiusXs = 4.dp
-val RadiusSm = 8.dp
-val RadiusMd = 12.dp
-val RadiusLg = 16.dp
-val RadiusXl = 20.dp
-val Radius2xl = 24.dp
-val Radius3xl = 28.dp
+val RadiusSm = 6.dp
+val RadiusMd = 10.dp
+val RadiusLg = 12.dp
+val RadiusXl = 16.dp
+val Radius2xl = 18.dp
+val Radius3xl = 22.dp
 val RadiusPill = 999.dp
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// DURATION — Consistent animation durations
+// DURATION — Snappy, zero-lag motion timings
 // ═══════════════════════════════════════════════════════════════════════════════
-val DurationXs = 50
-val DurationSm = 150
-val DurationMd = 250
-val DurationLg = 350
-val DurationXl = 500
+val DurationXs = 40
+val DurationSm = 120
+val DurationMd = 180
+val DurationLg = 240
+val DurationXl = 360
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // MAIN THEME COMPOSABLE
@@ -305,14 +304,14 @@ fun PocketTheme(
         AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val insetsController = WindowCompat.getInsetsController(window, view)
-            insetsController.isAppearanceLightStatusBars = !isDark
-            insetsController.isAppearanceLightNavigationBars = !isDark
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
         }
     }
 
