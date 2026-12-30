@@ -61,7 +61,7 @@ class FastDownloadEngineTest {
             val downloaded = FastDownloadEngine.downloadVerified(
                 url = "http://127.0.0.1:${server.localPort}/bundle.bin",
                 destination = dest,
-                expectedSha256 = expectedHash,
+                expectedChecksum = expectedHash,
                 maxAttempts = 3,
             )
             assertEquals(2, requests.get())

@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -73,7 +71,6 @@ internal fun ForgeStartupScreen(
         val status = withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
         inspected = true
         if (status.coreReady) {
-            // Returning user: crisp 420 ms ambient splash then straight into the app.
             delay(420L)
             AppPreferences(context).apply {
                 initialLanguageSelected = true
@@ -234,7 +231,7 @@ internal fun ForgeStartupScreen(
                             EngineDepthOption(
                                 title = "AGY",
                                 subtitle = "Google",
-                                sizeTag = "109 MB",
+                                sizeTag = "114 MB",
                                 selected = selectedAgent == AgentKind.ANTIGRAVITY,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedAgent = AgentKind.ANTIGRAVITY },
@@ -242,7 +239,7 @@ internal fun ForgeStartupScreen(
                             EngineDepthOption(
                                 title = "FREE API",
                                 subtitle = "Local",
-                                sizeTag = "180 MB",
+                                sizeTag = "189 MB",
                                 selected = selectedAgent == AgentKind.CLAUDE_CODE,
                                 modifier = Modifier.weight(1f),
                                 onClick = { selectedAgent = AgentKind.CLAUDE_CODE },

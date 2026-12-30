@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -52,10 +53,10 @@ internal data class ForgeRuntimeState(
 )
 
 /**
- * Reliable, high-speed runtime & agent installer that fixes the broken `forceEmbedded`
- * online-APK bug for Antigravity CLI, downloads Core + Agent bundles in parallel with
- * HTTP Range resume, verifies SHA-256/SHA-512 checksums, and writes markers compatible
- * with [RuntimeInstaller].
+ * Reliable, high-speed runtime & agent installer that downloads Core + Agent bundles
+ * in parallel with HTTP Range resume, verifies SHA-256/SHA-512 checksums, falls back
+ * directly to Google's official Antigravity CLI archive if GitHub bundle download fails,
+ * and writes markers compatible with [RuntimeInstaller].
  */
 internal object ForgeRuntimeManager {
     private const val RELEASE_BASE =
@@ -160,8 +161,8 @@ internal object ForgeRuntimeManager {
     }
 
     /**
-     * Installs Core (if needed) and the selected coding agent in parallel download streams
-     * for maximum speed, then extracts sequentially into the PRoot rootfs.
+     * Installs Core (if needed) and the selected coding agent using parallel download streams
+     * with atomic progress aggregation, then extracts sequentially into the PRoot rootfs.
      */
     suspend fun setupCoreAndAgent(
         context: Context,
@@ -194,13 +195,13 @@ internal object ForgeRuntimeManager {
 
             val totalBytes = (if (needCore) CORE_BUNDLE.sizeBytes else 0L) +
                 (if (needAgent) agentBundle.sizeBytes else 0L)
-            var coreDownloaded = 0L
-            var agentDownloaded = 0L
-            var coreSpeed = 0L
-            var agentSpeed = 0L
+            val coreDownloaded = AtomicLong(0L)
+            val agentDownloaded = AtomicLong(0L)
+            val coreSpeed = AtomicLong(0L)
+            val agentSpeed = AtomicLong(0L)
 
             fun emitDownload(stage: String) {
-                val sum = (coreDownloaded + agentDownloaded).coerceAtMost(totalBytes)
+                val sum = (coreDownloaded.get() + agentDownloaded.get()).coerceAtMost(totalBytes)
                 val ratio = if (totalBytes > 0L) (sum.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.DOWNLOADING,
@@ -209,19 +210,18 @@ internal object ForgeRuntimeManager {
                     fraction = (ratio * 0.80f).coerceIn(0f, 0.80f),
                     downloadedBytes = sum,
                     totalBytes = totalBytes,
-                    bytesPerSecond = coreSpeed + agentSpeed,
+                    bytesPerSecond = coreSpeed.get() + agentSpeed.get(),
                 )
             }
 
             emitDownload(if (needCore && needAgent) "CORE + ${agentBundle.label}" else if (needCore) "CORE" else agentBundle.label)
 
-            // Download Core and Agent concurrently to maximize bandwidth utilization.
-            val (coreArchive, agentArchive) = coroutineScope {
+            val (coreArchive, agentDownload) = coroutineScope {
                 val coreJob = if (needCore) {
                     async {
                         obtainBundle(appContext, CORE_BUNDLE, downloads) { p ->
-                            coreDownloaded = p.downloadedBytes
-                            coreSpeed = p.bytesPerSecond
+                            coreDownloaded.set(p.downloadedBytes)
+                            coreSpeed.set(p.bytesPerSecond)
                             emitDownload(if (needAgent) "CORE + ${agentBundle.label}" else "CORE")
                         }
                     }
@@ -230,9 +230,9 @@ internal object ForgeRuntimeManager {
                 }
                 val agentJob = if (needAgent) {
                     async {
-                        obtainBundle(appContext, agentBundle, downloads) { p ->
-                            agentDownloaded = p.downloadedBytes
-                            agentSpeed = p.bytesPerSecond
+                        obtainAgentDownload(appContext, agent, agentBundle, downloads) { p ->
+                            agentDownloaded.set(p.downloadedBytes)
+                            agentSpeed.set(p.bytesPerSecond)
                             emitDownload(if (needCore) "CORE + ${agentBundle.label}" else agentBundle.label)
                         }
                     }
@@ -276,7 +276,7 @@ internal object ForgeRuntimeManager {
                 if (coreArchive.parentFile == downloads) coreArchive.delete()
             }
 
-            if (agentArchive != null) {
+            if (agentDownload != null) {
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.EXTRACTING,
                     activeTarget = targetId,
@@ -285,11 +285,12 @@ internal object ForgeRuntimeManager {
                     downloadedBytes = totalBytes,
                     totalBytes = totalBytes,
                 )
-                installAgentFromArchive(agent, agentArchive, rootfs)
-                if (agentArchive.parentFile == downloads) agentArchive.delete()
-            } else if (needAgent && agent == AgentKind.ANTIGRAVITY) {
-                // Should never hit here, kept safe.
-                error("Antigravity archive missing")
+                if (agentDownload.isOfficialAgyTarGz) {
+                    extractOfficialAgyTarGz(agentDownload.file, rootfs)
+                } else {
+                    installAgentFromArchive(agent, agentDownload.file, rootfs)
+                }
+                if (agentDownload.file.parentFile == downloads) agentDownload.file.delete()
             }
 
             writeResolver(rootfs)
@@ -321,74 +322,60 @@ internal object ForgeRuntimeManager {
         }
     }
 
-    /** Installs a single agent directly (safe for online APKs — never crashes on missing asset). */
+    /** Installs a single agent directly (safe for online APKs — never fails on missing asset). */
     suspend fun installSingleAgent(
         context: Context,
         agent: AgentKind,
     ): Result<ForgeRuntimeState> = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val preCheck = inspect(appContext)
+        if (!preCheck.coreReady) {
+            return@withContext setupCoreAndAgent(appContext, agent)
+        }
         if (!busy.compareAndSet(false, true)) {
             return@withContext Result.failure(IllegalStateException("Install already running"))
         }
-        val appContext = context.applicationContext
-        val runtimeDir = File(appContext.filesDir, "runtime").apply { mkdirs() }
-        val rootfs = File(runtimeDir, "ubuntu")
+        val rootfs = File(appContext.filesDir, "runtime/ubuntu")
         val downloads = File(appContext.cacheDir, "runtime-downloads").apply { mkdirs() }
         val bundle = bundleFor(agent)
         val targetId = agent.stableId
         try {
-            val current = inspect(appContext)
-            if (!current.coreReady) {
-                busy.set(false)
-                return@withContext setupCoreAndAgent(appContext, agent)
-            }
-            if (isAgentReady(current, agent)) {
+            if (isAgentReady(preCheck, agent)) {
                 mutableInstallState.value = ForgeInstallSnapshot(
                     phase = ForgeInstallPhase.DONE,
                     activeTarget = targetId,
                     stageLabel = "READY",
                     fraction = 1f,
                 )
-                return@withContext Result.success(current)
+                return@withContext Result.success(preCheck)
             }
 
-            if (agent == AgentKind.ANTIGRAVITY) {
-                val installed = installAntigravityResilient(appContext, rootfs, downloads) { p ->
-                    val ratio = if (p.totalBytes > 0L) (p.downloadedBytes.toFloat() / p.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-                    mutableInstallState.value = ForgeInstallSnapshot(
-                        phase = ForgeInstallPhase.DOWNLOADING,
-                        activeTarget = targetId,
-                        stageLabel = "ANTIGRAVITY",
-                        fraction = (ratio * 0.85f).coerceIn(0f, 0.85f),
-                        downloadedBytes = p.downloadedBytes,
-                        totalBytes = if (p.totalBytes > 0L) p.totalBytes else AGY_BUNDLE.sizeBytes,
-                        bytesPerSecond = p.bytesPerSecond,
-                    )
-                }
-                check(installed) { "Antigravity install incomplete" }
-            } else {
-                val archive = obtainBundle(appContext, bundle, downloads) { p ->
-                    val ratio = if (p.totalBytes > 0L) (p.downloadedBytes.toFloat() / p.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-                    mutableInstallState.value = ForgeInstallSnapshot(
-                        phase = ForgeInstallPhase.DOWNLOADING,
-                        activeTarget = targetId,
-                        stageLabel = bundle.label,
-                        fraction = (ratio * 0.85f).coerceIn(0f, 0.85f),
-                        downloadedBytes = p.downloadedBytes,
-                        totalBytes = if (p.totalBytes > 0L) p.totalBytes else bundle.sizeBytes,
-                        bytesPerSecond = p.bytesPerSecond,
-                    )
-                }
+            val download = obtainAgentDownload(appContext, agent, bundle, downloads) { p ->
+                val ratio = if (p.totalBytes > 0L) (p.downloadedBytes.toFloat() / p.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
                 mutableInstallState.value = ForgeInstallSnapshot(
-                    phase = ForgeInstallPhase.EXTRACTING,
+                    phase = ForgeInstallPhase.DOWNLOADING,
                     activeTarget = targetId,
-                    stageLabel = "UNPACK ${bundle.label}",
-                    fraction = 0.92f,
-                    downloadedBytes = bundle.sizeBytes,
-                    totalBytes = bundle.sizeBytes,
+                    stageLabel = bundle.label,
+                    fraction = (ratio * 0.85f).coerceIn(0f, 0.85f),
+                    downloadedBytes = p.downloadedBytes,
+                    totalBytes = if (p.totalBytes > 0L) p.totalBytes else bundle.sizeBytes,
+                    bytesPerSecond = p.bytesPerSecond,
                 )
-                installAgentFromArchive(agent, archive, rootfs)
-                if (archive.parentFile == downloads) archive.delete()
             }
+            mutableInstallState.value = ForgeInstallSnapshot(
+                phase = ForgeInstallPhase.EXTRACTING,
+                activeTarget = targetId,
+                stageLabel = "UNPACK ${bundle.label}",
+                fraction = 0.92f,
+                downloadedBytes = bundle.sizeBytes,
+                totalBytes = bundle.sizeBytes,
+            )
+            if (download.isOfficialAgyTarGz) {
+                extractOfficialAgyTarGz(download.file, rootfs)
+            } else {
+                installAgentFromArchive(agent, download.file, rootfs)
+            }
+            if (download.file.parentFile == downloads) download.file.delete()
 
             val updated = inspect(appContext)
             check(isAgentReady(updated, agent)) { "${bundle.label} binary not executable" }
@@ -416,50 +403,43 @@ internal object ForgeRuntimeManager {
         }
     }
 
-    private suspend fun installAntigravityResilient(
+    private data class AgentDownload(
+        val file: File,
+        val isOfficialAgyTarGz: Boolean = false,
+    )
+
+    private suspend fun obtainAgentDownload(
         context: Context,
-        rootfs: File,
+        agent: AgentKind,
+        bundle: ForgeBundleSpec,
         downloads: File,
         onProgress: suspend (FastDownloadEngine.Progress) -> Unit,
-    ): Boolean {
-        val primaryError = runCatching {
-            val archive = obtainBundle(context, AGY_BUNDLE, downloads, onProgress)
-            mutableInstallState.value = ForgeInstallSnapshot(
-                phase = ForgeInstallPhase.EXTRACTING,
-                activeTarget = AgentKind.ANTIGRAVITY.stableId,
-                stageLabel = "UNPACK AGY",
-                fraction = 0.92f,
-                downloadedBytes = AGY_BUNDLE.sizeBytes,
-                totalBytes = AGY_BUNDLE.sizeBytes,
-            )
-            installAgentFromArchive(AgentKind.ANTIGRAVITY, archive, rootfs)
-            if (archive.parentFile == downloads) archive.delete()
-        }.exceptionOrNull()
-
-        if (primaryError == null && File(rootfs, "root/.local/bin/agy").canExecute()) {
-            return true
+    ): AgentDownload {
+        val primary = runCatching {
+            obtainBundle(context, bundle, downloads, onProgress)
         }
+        primary.getOrNull()?.let { return AgentDownload(it, isOfficialAgyTarGz = false) }
 
-        // Fallback: fetch directly from Google's official Antigravity ARM64 tarball (SHA-512 verified).
-        val officialTarGz = File(downloads, "antigravity-official-${AGY_VERSION}.tar.gz")
-        FastDownloadEngine.downloadVerified(
-            url = AGY_OFFICIAL_URL,
-            destination = officialTarGz,
-            expectedChecksum = AGY_OFFICIAL_SHA512,
-            algorithm = "SHA-512",
-            onProgress = onProgress,
-        )
-        mutableInstallState.value = ForgeInstallSnapshot(
-            phase = ForgeInstallPhase.EXTRACTING,
-            activeTarget = AgentKind.ANTIGRAVITY.stableId,
-            stageLabel = "UNPACK AGY",
-            fraction = 0.93f,
-        )
+        if (agent == AgentKind.ANTIGRAVITY) {
+            val officialTarGz = File(downloads, "antigravity-official-${AGY_VERSION}.tar.gz")
+            FastDownloadEngine.downloadVerified(
+                url = AGY_OFFICIAL_URL,
+                destination = officialTarGz,
+                expectedChecksum = AGY_OFFICIAL_SHA512,
+                algorithm = "SHA-512",
+                onProgress = onProgress,
+            )
+            return AgentDownload(officialTarGz, isOfficialAgyTarGz = true)
+        }
+        throw primary.exceptionOrNull() ?: IllegalStateException("Could not download ${bundle.label}")
+    }
+
+    private fun extractOfficialAgyTarGz(archive: File, rootfs: File) {
         val destination = File(rootfs, "root/.local/bin/agy")
         destination.parentFile?.mkdirs()
         var found = false
         TarArchiveInputStream(
-            GzipCompressorInputStream(BufferedInputStream(officialTarGz.inputStream(), 256 * 1024)),
+            GzipCompressorInputStream(BufferedInputStream(archive.inputStream(), 256 * 1024)),
         ).use { tar ->
             val buf = ByteArray(128 * 1024)
             var entry: TarArchiveEntry? = tar.nextEntry
@@ -482,10 +462,9 @@ internal object ForgeRuntimeManager {
                 entry = tar.nextEntry
             }
         }
-        officialTarGz.delete()
         check(found) { "Official Antigravity archive missing binary" }
         File(rootfs, ".pocket-agy-version").writeText("$AGY_VERSION\n")
-        return destination.canExecute()
+        check(destination.canExecute()) { "Antigravity binary not executable" }
     }
 
     /**
