@@ -92,10 +92,10 @@ fetch_source() {
 
 fetch_source
 
-echo "[MH] Pruning desktop/electron and patching SQLite..."
+echo "[MH] Pruning desktop/cli/electron and patching SQLite..."
 cd "$STAGE"
-# Remove desktop (Electron + native better-sqlite3), docs, and docker BEFORE npm install!
-rm -rf .git desktop docs docker .github
+# Remove desktop (Electron + native better-sqlite3), cli, docs, and docker BEFORE npm install.
+rm -rf .git desktop cli docs docker .github
 
 "$NODE_BIN" <<'NODE'
 const fs = require('node:fs');
@@ -134,9 +134,10 @@ if (!patched) {
     throw new Error('Could not locate SQLite factory selector in server/src/db/index.ts');
 }
 
-// 2. Strip desktop/cli workspaces and all better-sqlite3 / native addon references from package.json.
+// 2. Strip desktop/cli workspaces and native addon references from package.json files.
 const keepWorkspaces = new Set(['shared', 'server', 'client']);
-for (const pkgPath of ['package.json', 'server/package.json', 'client/package.json']) {
+const stripPkgs = ['better-sqlite3', 'electron', 'electron-builder', 'electron-updater'];
+for (const pkgPath of ['package.json', 'server/package.json', 'client/package.json', 'shared/package.json']) {
     if (!fs.existsSync(pkgPath)) continue;
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     let changed = false;
@@ -149,18 +150,17 @@ for (const pkgPath of ['package.json', 'server/package.json', 'client/package.js
         }
     }
     for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-        if (pkg[section] && pkg[section]['better-sqlite3']) {
-            delete pkg[section]['better-sqlite3'];
-            changed = true;
-        }
-        if (pkg[section] && pkg[section]['electron']) {
-            delete pkg[section]['electron'];
-            changed = true;
+        if (!pkg[section]) continue;
+        for (const name of stripPkgs) {
+            if (pkg[section][name]) {
+                delete pkg[section][name];
+                changed = true;
+            }
         }
     }
     if (pkg.allowScripts) {
         for (const key of Object.keys(pkg.allowScripts)) {
-            if (key.startsWith('better-sqlite3') || key.startsWith('msw') || key.startsWith('electron')) {
+            if (key.startsWith('better-sqlite3') || key.startsWith('msw') || /^electron(@|$|-)/.test(key)) {
                 delete pkg.allowScripts[key];
                 changed = true;
             }
@@ -171,30 +171,68 @@ for (const pkgPath of ['package.json', 'server/package.json', 'client/package.js
     }
 }
 
-// 3. Remove desktop & better-sqlite3 entries from package-lock.json so npm skips Electron completely.
+// 3. Clean package-lock.json: remove pruned workspaces, native addons (without touching
+//    electron-to-chromium), and any dangling link:true symlink targets (fixes EMISSINGTARGET).
 if (fs.existsSync('package-lock.json')) {
     const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
     if (lock.packages) {
+        const removed = new Set();
+        const isRemovedWorkspacePath = (p) =>
+            p === 'desktop' || p.startsWith('desktop/') ||
+            p === 'cli' || p.startsWith('cli/');
+        const isRemovedNativePkg = (key) =>
+            key.endsWith('node_modules/better-sqlite3') ||
+            /(^|\/)node_modules\/electron(\/|$)/.test(key) ||
+            /(^|\/)node_modules\/electron-builder(\/|$)/.test(key) ||
+            /(^|\/)node_modules\/electron-updater(\/|$)/.test(key);
+
         for (const key of Object.keys(lock.packages)) {
-            if (key === 'desktop' || key.startsWith('desktop/') ||
-                key === 'cli' || key.startsWith('cli/') ||
-                key.endsWith('node_modules/better-sqlite3') ||
-                key.includes('node_modules/electron')) {
+            const entry = lock.packages[key];
+            const pointsToRemoved =
+                entry && entry.link === true &&
+                typeof entry.resolved === 'string' &&
+                isRemovedWorkspacePath(entry.resolved);
+            if (isRemovedWorkspacePath(key) || isRemovedNativePkg(key) || pointsToRemoved) {
                 delete lock.packages[key];
+                removed.add(key);
             }
         }
-        if (lock.packages['']) {
-            const rootPkg = lock.packages[''];
-            if (Array.isArray(rootPkg.workspaces)) {
-                rootPkg.workspaces = rootPkg.workspaces.filter((w) => keepWorkspaces.has(w));
+
+        // Fixpoint pass: drop any remaining link:true entry whose target no longer exists.
+        let droppedLinks = true;
+        while (droppedLinks) {
+            droppedLinks = false;
+            for (const key of Object.keys(lock.packages)) {
+                const entry = lock.packages[key];
+                if (entry && entry.link === true &&
+                    typeof entry.resolved === 'string' &&
+                    !Object.prototype.hasOwnProperty.call(lock.packages, entry.resolved)) {
+                    delete lock.packages[key];
+                    removed.add(key);
+                    droppedLinks = true;
+                }
             }
         }
-        if (lock.packages['server'] && lock.packages['server'].optionalDependencies) {
-            delete lock.packages['server'].optionalDependencies['better-sqlite3'];
+
+        if (lock.packages[''] && Array.isArray(lock.packages[''].workspaces)) {
+            lock.packages[''].workspaces = lock.packages[''].workspaces.filter((w) => keepWorkspaces.has(w));
         }
+
+        for (const key of Object.keys(lock.packages)) {
+            const entry = lock.packages[key];
+            if (!entry || typeof entry !== 'object') continue;
+            for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+                if (!entry[section]) continue;
+                for (const name of stripPkgs) {
+                    if (entry[section][name]) {
+                        delete entry[section][name];
+                    }
+                }
+            }
+        }
+        console.log('[MH] Cleaned package-lock.json (removed ' + removed.size + ' entries)');
     }
     fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
-    console.log('[MH] Cleaned package-lock.json');
 }
 NODE
 
@@ -206,20 +244,28 @@ export npm_config_fund=false
 export npm_config_audit=false
 export npm_config_progress=false
 
+npm_install_cmd() {
+    npm install \
+        -w shared -w server -w client \
+        --ignore-scripts \
+        --prefer-offline \
+        --maxsockets=2 \
+        --fetch-retries=5 \
+        --fetch-retry-mintimeout=2000 \
+        --fetch-retry-maxtimeout=15000 \
+        --fetch-timeout=60000 \
+        --no-audit \
+        --no-fund \
+        --no-progress \
+        --loglevel=notice
+}
+
 echo "[MH] Installing server & dashboard packages (no Electron, no native builds)..."
-retry npm install \
-    -w shared -w server -w client \
-    --ignore-scripts \
-    --prefer-offline \
-    --maxsockets=2 \
-    --fetch-retries=5 \
-    --fetch-retry-mintimeout=2000 \
-    --fetch-retry-maxtimeout=15000 \
-    --fetch-timeout=60000 \
-    --no-audit \
-    --no-fund \
-    --no-progress \
-    --loglevel=notice
+if ! retry npm_install_cmd; then
+    echo "[MH] Lockfile install failed; regenerating package-lock.json and retrying..."
+    rm -f package-lock.json
+    retry npm_install_cmd
+fi
 
 echo "[MH] Building FreeLLMAPI server..."
 if ! NODE_OPTIONS=--max-old-space-size=1024 npm run build -w server; then
