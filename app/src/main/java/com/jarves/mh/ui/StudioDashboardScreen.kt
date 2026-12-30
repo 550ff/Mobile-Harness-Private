@@ -81,7 +81,8 @@ fun StudioDashboardScreen(
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit,
 ) {
-    var showCreateProject by rememberSaveable { mutableStateOf(false) }\n    var projectName by rememberSaveable { mutableStateOf("") }
+    var showCreateProject by rememberSaveable { mutableStateOf(false) }
+    var projectName by rememberSaveable { mutableStateOf("") }
     val colors = MaterialTheme.colorScheme
     val recentProjects = state.projects.sortedByDescending { it.updatedAtMillis }.take(4)
     val isConnected = state.apiPingStatus == ApiPingStatus.OK
