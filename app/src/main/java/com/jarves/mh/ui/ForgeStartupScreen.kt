@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,13 +28,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.jarves.mh.data.AppPreferences
 import com.jarves.mh.model.AgentKind
 import com.jarves.mh.runtime.ForgeInstallPhase
+import com.jarves.mh.runtime.ForgeMcpPluginManager
 import com.jarves.mh.runtime.ForgeRuntimeManager
 import com.jarves.mh.runtime.ForgeWorkspaceIntel
 import kotlinx.coroutines.Dispatchers
@@ -47,10 +54,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * First-launch iOS-style setup & splash:
- * - Zero legacy screens.
- * - Big bold typography, minimal words, pure OLED black depth.
- * - Installs Core + official Antigravity CLI 1.5.20 (or Claude runner for FreeLLMAPI) in parallel.
+ * Unified single-agent Antigravity first-launch & splash experience.
+ * Installs Core + official Antigravity CLI 1.5.20 in parallel with a glassy frosted aesthetic.
  */
 @Composable
 internal fun ForgeStartupScreen(
@@ -64,7 +69,6 @@ internal fun ForgeStartupScreen(
     val runtime by ForgeRuntimeManager.runtimeState.collectAsState()
 
     var inspected by remember { mutableStateOf(false) }
-    var selectedAgent by rememberSaveable { mutableStateOf(AgentKind.ANTIGRAVITY) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val isWorking = install.phase == ForgeInstallPhase.DOWNLOADING ||
@@ -80,24 +84,21 @@ internal fun ForgeStartupScreen(
         val status = withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
         inspected = true
         if (status.coreReady) {
-            delay(300L)
+            delay(280L)
             AppPreferences(context).apply {
                 initialLanguageSelected = true
                 backgroundSetupComplete = true
                 runtimeSetupComplete = true
                 onboardingComplete = true
             }
-            viewModel.skipOnboarding()
             onReady()
         }
     }
 
     fun startSetup() {
         localError = null
-        ForgeRuntimeManager.clearError()
-        val target = selectedAgent
         scope.launch {
-            val result = ForgeRuntimeManager.setupCoreAndAgent(context, target)
+            val result = ForgeRuntimeManager.setupCoreAndAgent(context, AgentKind.ANTIGRAVITY)
             result.onSuccess {
                 AppPreferences(context).apply {
                     initialLanguageSelected = true
@@ -105,10 +106,11 @@ internal fun ForgeStartupScreen(
                     runtimeSetupComplete = true
                     onboardingComplete = true
                 }
+                withContext(Dispatchers.IO) { ForgeMcpPluginManager.syncToRuntimes(context) }
                 viewModel.retryStartup()
-                viewModel.selectAgent(target)
+                viewModel.selectAgent(AgentKind.ANTIGRAVITY)
                 viewModel.skipOnboarding()
-                delay(220L)
+                delay(200L)
                 onReady()
             }.onFailure { err ->
                 localError = err.message?.take(120) ?: "Setup failed"
@@ -116,30 +118,30 @@ internal fun ForgeStartupScreen(
         }
     }
 
-    AmbientDepthBackground(intensity = 0.11f, showDots = false) {
+    ForgeGlassBackdrop {
         AnimatedContent(
             targetState = when {
                 !inspected || runtime.coreReady -> "SPLASH"
                 isWorking -> "PROGRESS"
-                else -> "CHOOSE"
+                else -> "SETUP"
             },
             transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "forge-startup",
+            label = "antigravity-startup",
         ) { mode ->
             when (mode) {
                 "SPLASH" -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
-                            ForgeOrbEmblem(size = 128.dp, pulse = true)
+                            AntigravityLogoMark(size = 72.dp)
                             Text(
-                                "Forge",
-                                fontSize = 38.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.9).sp,
-                                color = Color.White,
+                                "Antigravity",
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.8).sp,
+                                color = ForgeGlass.Ink,
                             )
                         }
                     }
@@ -156,25 +158,25 @@ internal fun ForgeStartupScreen(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(34.dp),
+                            verticalArrangement = Arrangement.spacedBy(32.dp),
                         ) {
                             RadialProgressOrb(
                                 progress = install.fraction,
                                 stageLabel = install.stageLabel.ifBlank { "SYNC" },
                                 indeterminate = install.phase == ForgeInstallPhase.EXTRACTING,
-                                size = 228.dp,
+                                size = 216.dp,
                             )
-                            DepthCard(
+                            GlassPanel(
                                 modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 24.dp,
+                                cornerRadius = 22.dp,
                                 elevated = true,
-                                contentPadding = 22.dp,
+                                contentPadding = 18.dp,
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    BigProgressStat(
+                                    StartupStat(
                                         label = "SIZE",
                                         value = if (install.totalBytes > 0L) {
                                             "${ForgeWorkspaceIntel.formatBytes(install.downloadedBytes)} / ${ForgeWorkspaceIntel.formatBytes(install.totalBytes)}"
@@ -182,7 +184,7 @@ internal fun ForgeStartupScreen(
                                             ForgeWorkspaceIntel.formatBytes(install.downloadedBytes)
                                         },
                                     )
-                                    BigProgressStat(
+                                    StartupStat(
                                         label = "SPEED",
                                         value = if (install.bytesPerSecond > 0L) {
                                             "${ForgeWorkspaceIntel.formatBytes(install.bytesPerSecond)}/s"
@@ -207,85 +209,83 @@ internal fun ForgeStartupScreen(
                             .padding(horizontal = 24.dp, vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Spacer(Modifier.weight(0.55f))
-                        ForgeOrbEmblem(size = 110.dp, pulse = true)
+                        Spacer(Modifier.weight(0.6f))
+                        AntigravityLogoMark(size = 76.dp)
                         Spacer(Modifier.height(22.dp))
                         Text(
-                            "Forge",
-                            fontSize = 46.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-1.3).sp,
-                            color = Color.White,
+                            "Antigravity",
+                            fontSize = 40.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-1.1).sp,
+                            color = ForgeGlass.Ink,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            "Local AI",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF8E8E93),
+                            "Native Android AI Studio",
+                            fontSize = 15.sp,
+                            color = ForgeGlass.Muted,
                         )
 
-                        Spacer(Modifier.weight(0.70f))
+                        Spacer(Modifier.weight(0.65f))
 
-                        Row(
+                        GlassPanel(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            cornerRadius = 20.dp,
+                            elevated = true,
+                            contentPadding = 16.dp,
                         ) {
-                            BigEngineCard(
-                                title = "AGY",
-                                tag = "v1.5.20",
-                                size = "159 MB",
-                                selected = selectedAgent == AgentKind.ANTIGRAVITY,
-                                modifier = Modifier.weight(1f),
-                                onClick = { selectedAgent = AgentKind.ANTIGRAVITY },
-                            )
-                            BigEngineCard(
-                                title = "FreeLLM",
-                                tag = "Local",
-                                size = "180 MB",
-                                selected = selectedAgent == AgentKind.CLAUDE_CODE,
-                                modifier = Modifier.weight(1f),
-                                onClick = { selectedAgent = AgentKind.CLAUDE_CODE },
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Antigravity CLI v1.5.20", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                                    Text("159 MB", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = ForgeGlass.Muted)
+                                }
+                                Text(
+                                    "Google OAuth · FreeLLMAPI one-click switch · Remote GitHub MCP · On-device APK builder",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = ForgeGlass.Muted,
+                                )
+                            }
                         }
 
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(14.dp))
 
                         val errorText = localError ?: install.error
                         if (!errorText.isNullOrBlank()) {
-                            DepthCard(
+                            GlassPanel(
                                 modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = 18.dp,
-                                contentPadding = 14.dp,
-                                highlighted = true,
+                                cornerRadius = 16.dp,
+                                accentRim = ForgeGlass.Red,
+                                contentPadding = 12.dp,
                             ) {
                                 Text(
                                     errorText,
-                                    fontSize = 13.sp,
-                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    color = ForgeGlass.Ink,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(12.dp))
                         }
 
-                        IosPrimaryPill(
-                            label = if (errorText != null) "Try Again" else "Start",
+                        GlassActionPill(
+                            label = if (errorText != null) "Try Again" else "Get Started",
+                            primary = true,
                             modifier = Modifier.fillMaxWidth(),
-                            height = 60.dp,
+                            height = 54.dp,
+                            cornerRadius = 16.dp,
                             onClick = { startSetup() },
                         )
 
                         Spacer(Modifier.height(14.dp))
-
                         Text(
                             text = "${ForgeWorkspaceIntel.formatBytes(runtime.freeStorageBytes)} free",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF636366),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            color = ForgeGlass.Subtle,
                         )
                         Spacer(Modifier.height(6.dp))
                     }
@@ -296,70 +296,41 @@ internal fun ForgeStartupScreen(
 }
 
 @Composable
-private fun BigEngineCard(
-    title: String,
-    tag: String,
-    size: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    DepthCard(
-        modifier = modifier.height(148.dp),
-        cornerRadius = 26.dp,
-        elevated = true,
-        highlighted = selected,
-        contentPadding = 18.dp,
-        onClick = onClick,
+internal fun AntigravityLogoMark(size: androidx.compose.ui.unit.Dp = 48.dp) {
+    val radius = (size.value * 0.28f).dp
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(radius))
+            .background(Brush.verticalGradient(listOf(ForgeGlass.Pearl, ForgeGlass.PearlBottom)))
+            .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(radius)),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            MonoStatusDot(active = selected, size = 9.dp)
-            Text(
-                size,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) Color.White else Color(0xFF636366),
-            )
-        }
-        Spacer(Modifier.weight(1f))
         Text(
-            title,
-            fontSize = 25.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.6).sp,
-            color = if (selected) Color.White else Color(0xFFAEAEB2),
-            maxLines = 1,
-        )
-        Text(
-            tag,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color(0xFF8E8E93),
-            maxLines = 1,
+            text = "A",
+            fontSize = (size.value * 0.50f).sp,
+            fontWeight = FontWeight.Black,
+            color = ForgeGlass.PearlInk,
         )
     }
 }
 
 @Composable
-private fun BigProgressStat(label: String, value: String) {
+private fun StartupStat(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             label,
-            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.sp,
-            color = Color(0xFF636366),
+            color = ForgeGlass.Subtle,
         )
         Text(
             value,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.2).sp,
-            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = ForgeGlass.Ink,
         )
     }
 }

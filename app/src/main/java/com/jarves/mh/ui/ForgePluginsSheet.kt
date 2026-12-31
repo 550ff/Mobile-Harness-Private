@@ -70,9 +70,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Direct Remote MCP Plugins Hub (glassmorphism sheet).
- * Built-in GitHub MCP Server connects straight to api.githubcopilot.com/mcp/ with zero
- * local repository cloning, plus custom remote Streamable HTTP MCP servers.
+ * Direct Remote MCP Plugins Hub for Antigravity (glassmorphism sheet).
+ * Syncs automatically to BOTH Google Antigravity and FreeLLMAPI modes — zero local cloning.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,8 +86,6 @@ internal fun ForgePluginsSheet(
     var patInput by remember { mutableStateOf("") }
     var readonly by remember(snap.github.readonly) { mutableStateOf(snap.github.readonly) }
     var toolsets by remember(snap.github.toolsets) { mutableStateOf(snap.github.toolsets) }
-    var enableAgy by remember(snap.github.enableAgy) { mutableStateOf(snap.github.enableAgy) }
-    var enableClaude by remember(snap.github.enableClaude) { mutableStateOf(snap.github.enableClaude) }
     var testingGh by remember { mutableStateOf(false) }
     var ghProbe by remember { mutableStateOf<ForgeMcpProbeResult?>(null) }
 
@@ -126,7 +123,7 @@ internal fun ForgePluginsSheet(
             ) {
                 Column {
                     Text("Plugins & MCP", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
-                    Text("Direct remote tools — no local cloning", fontSize = 12.sp, color = ForgeGlass.Muted)
+                    Text("Direct remote GitHub tools — no local cloning", fontSize = 12.sp, color = ForgeGlass.Muted)
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Close, "Close", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp))
@@ -154,7 +151,7 @@ internal fun ForgePluginsSheet(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("GitHub", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                                Text("GitHub MCP", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
@@ -187,8 +184,8 @@ internal fun ForgePluginsSheet(
                                                 enabled = checked,
                                                 readonly = readonly,
                                                 toolsets = toolsets,
-                                                enableAgy = enableAgy,
-                                                enableClaude = enableClaude,
+                                                enableAgy = true,
+                                                enableClaude = true,
                                             )
                                         }
                                         res.onSuccess {
@@ -222,16 +219,9 @@ internal fun ForgePluginsSheet(
                         shape = RoundedCornerShape(12.dp),
                     )
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         GlassChip("Read + Write", !readonly, Modifier.weight(1f)) { readonly = false }
                         GlassChip("Read-Only", readonly, Modifier.weight(1f)) { readonly = true }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Agents:", fontSize = 11.5.sp, color = ForgeGlass.Muted)
-                        GlassChip("AGY", enableAgy) { enableAgy = !enableAgy }
-                        GlassChip("Claude", enableClaude) { enableClaude = !enableClaude }
-                        Spacer(Modifier.weight(1f))
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -249,7 +239,7 @@ internal fun ForgePluginsSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("Create token", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
+                            Text("Token", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = ForgeGlass.Muted, modifier = Modifier.size(12.dp))
                         }
                     }
@@ -333,8 +323,8 @@ internal fun ForgePluginsSheet(
                                             enabled = true,
                                             readonly = readonly,
                                             toolsets = toolsets,
-                                            enableAgy = enableAgy,
-                                            enableClaude = enableClaude,
+                                            enableAgy = true,
+                                            enableClaude = true,
                                             login = probe.login,
                                             lastToolCount = probe.tools.size,
                                         )
@@ -446,7 +436,7 @@ internal fun ForgePluginsSheet(
 
             if (snap.customServers.isEmpty()) {
                 Text(
-                    "Connect remote HTTP MCP endpoints (Context7, Linear, Supabase, etc.) directly — no local binaries needed.",
+                    "Connect remote HTTP MCP endpoints (Context7, Linear, Supabase, etc.) directly — synced across both Google and FreeLLM modes.",
                     fontSize = 12.sp,
                     color = ForgeGlass.Muted,
                     modifier = Modifier.padding(horizontal = 2.dp),
@@ -508,7 +498,7 @@ internal fun ForgePluginsSheet(
 
             HorizontalDivider(color = ForgeGlass.Hairline)
             Text(
-                "Synced: AGY (${if (snap.syncedAgy) "ok" else "pending"}) · Claude (${if (snap.syncedClaude) "ok" else "pending"}). Start a new prompt to apply changes.",
+                "Synced across Antigravity (${if (snap.syncedAgy) "Google ok" else "pending"} · ${if (snap.syncedClaude) "FreeLLM ok" else "pending"}).",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = ForgeGlass.Muted,
