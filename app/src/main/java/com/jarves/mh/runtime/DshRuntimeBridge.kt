@@ -87,6 +87,7 @@ class DshRuntimeBridge(
         }
 
         var openRouterGateway: OpenRouterRoutingGateway? = null
+        var dshGatewayToken: String? = null
         runCatching {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
@@ -109,9 +110,18 @@ class DshRuntimeBridge(
             checkpoints.createCheckpoint(projectId, workspace)
             val before = checkpoints.snapshot(workspace)
             val baseRoute = DshRouteMapper.forProfile(provider)
-            openRouterGateway = if (
-                provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
-            ) OpenRouterRoutingGateway(provider, secret).start() else null
+            openRouterGateway = if (provider.kind == ProviderKind.LLM_ROUTER) {
+                val stickySessionId = stableOpenRouterSessionId(projectId, provider.model)
+                val gatewayToken = UUID.randomUUID().toString()
+                OpenRouterRoutingGateway(provider, secret, stickySessionId, gatewayToken) { usage ->
+                    eventBus.tryEmit(RuntimeEvent.ProviderUsage(sessionId, usage))
+                }.start().also {
+                    // DeepSeek Harness sends its configured API key as Bearer auth.
+                    // The local gateway validates this per-session token, then replaces
+                    // it with the real provider key when forwarding upstream.
+                    dshGatewayToken = gatewayToken
+                }
+            } else null
             val route = if (openRouterGateway != null && baseRoute.custom != null) {
                 baseRoute.copy(custom = baseRoute.custom.copy(baseUrl = openRouterGateway!!.url))
             } else {
@@ -123,14 +133,14 @@ class DshRuntimeBridge(
                 // PocketDev already confines the whole Linux guest with PRoot. Let dsh
                 // use every tool inside that boundary without an unavailable approval UI.
                 "DSH_PERMISSION_MODE" to "danger-full-access",
-                route.keyEnv to secret,
+                route.keyEnv to (dshGatewayToken ?: secret),
             )
             if (route.keyEnv != FALLBACK_KEY_ENV) environment.remove(FALLBACK_KEY_ENV)
 
             val guestWorkspacePath = "/workspace/$projectSlug"
             val contextPrompt = buildContextPrompt(prompt, conversationHistory, guestWorkspacePath, projectKind)
             val command = listOf("/usr/local/bin/dsh", "--profile", "sdk")
-            Log.d("DshBridge", "Route: ${route.name}, Model: ${provider.model}")
+            Log.i("DshBridge", "event=launch_configured session=${RuntimeDiagnostics.sessionTag(sessionId)} route=${route.name} model=${provider.model}")
             val process = installer.process(
                 installed.proot,
                 installed.rootfs,
@@ -154,10 +164,10 @@ class DshRuntimeBridge(
                 prompt = contextPrompt,
             )
             val exit = process.waitFor()
-            Log.d("DshBridge", "SDK process exited with code $exit")
+            Log.i("DshBridge", "event=process_exit session=${RuntimeDiagnostics.sessionTag(sessionId)} exit_code=$exit")
             val changed = checkpoints.changedFiles(workspace, before)
             if (changed.isNotEmpty()) {
-                Log.d("DshBridge", "Changed files: $changed")
+                Log.i("DshBridge", "event=workspace_changes session=${RuntimeDiagnostics.sessionTag(sessionId)} changed_file_count=${changed.size}")
                 checkpoints.saveChangedPaths(projectId, changed)
                 val details = checkpoints.buildChangeDetails(projectId, workspace, checkpoints.readChangedPaths(projectId))
                 eventBus.emit(RuntimeEvent.FilesChanged(sessionId, details))
@@ -179,7 +189,7 @@ class DshRuntimeBridge(
                 error(sdkResult.failure.ifBlank { "DeepSeek Harness stopped with exit code $exit" })
             }
         }.onFailure { error ->
-            Log.e("DshBridge", "Session failed", error)
+            Log.e("DshBridge", "event=session_failed session=${RuntimeDiagnostics.sessionTag(sessionId)} error=${RuntimeDiagnostics.safeError(error)}")
             val message = friendlyError(error)
             emitFailureOnce(sessionId, message)
             if (userStopRequested) {
@@ -681,7 +691,7 @@ class DshRuntimeBridge(
                     .putExtra(RuntimeExecutionService.EXTRA_DETAIL, detail),
             )
         }.onFailure { error ->
-            Log.w("DshBridge", "Could not post task result notification", error)
+            Log.w("DshBridge", "event=notification_failed error=${RuntimeDiagnostics.safeError(error)}")
             context.stopService(android.content.Intent(context, RuntimeExecutionService::class.java))
         }
     }
@@ -757,6 +767,12 @@ internal object DshRouteMapper {
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
                 defaultModel = model,
                 custom = DshCustomRoute("openai-responses", profile.resolvedBaseUrl),
+            )
+            ProviderKind.GROQ -> DshRoute(
+                name = "groq",
+                keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
+                defaultModel = model,
+                custom = DshCustomRoute("openai-completions", profile.resolvedBaseUrl),
             )
             ProviderKind.NVIDIA_NIM -> DshRoute(
                 name = "nvidia-nim",

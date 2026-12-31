@@ -123,7 +123,7 @@
     <string name="st_freellmapi_gateway_starting">Starting local service…</string>
     <string name="st_freellmapi_gateway_running">Running · 127.0.0.1:3001</string>
     <string name="st_freellmapi_gateway_error">Needs attention · Tap to view details</string>
-    <string name="st_freellmapi_gateway_help">Install FreeLLMAPI once inside Mobile Harness. The app manages the server directly; Termux is not required.</string>
+    <string name="st_freellmapi_gateway_help">Install FreeLLMAPI once inside Forge Studio. The app manages the server directly; Termux is not required.</string>
     <string name="st_freellmapi_install">Install gateway</string>
     <string name="st_freellmapi_start">Start gateway</string>
     <string name="st_freellmapi_stop">Stop gateway</string>

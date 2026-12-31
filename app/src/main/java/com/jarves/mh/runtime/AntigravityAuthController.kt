@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Drives only agy's official interactive OAuth flow; it never reads the resulting credentials. */
+/** Drives only agy's official interactive OAuth flow; never reads or copies credentials. */
 class AntigravityAuthController(
     private val context: Context,
     initiallySignedIn: Boolean,
@@ -36,11 +36,8 @@ class AntigravityAuthController(
     @Volatile private var codeSubmitted = false
 
     init {
-        // Remove output left by an app/process crash before starting a new OAuth flow.
         authOutput.delete()
         logoutOutput.delete()
-        // A saved "signed in" flag without agy's credential file can only fail
-        // every task with "authentication required"; show it as signed out.
         if (initiallySignedIn && !hasOfficialCredential()) {
             onSignedInChanged(false, null)
             mutableState.value = AntigravityAuthState(AntigravityAuthStatus.SIGNED_OUT)
@@ -67,17 +64,16 @@ class AntigravityAuthController(
         codeSubmitted = false
         authOutput.delete()
         val runtime = installer.installedRuntime()
-        val workspace = java.io.File(context.filesDir, "workspaces/antigravity-auth").apply { mkdirs() }
+        val workspace = File(context.filesDir, "workspaces/antigravity-auth").apply { mkdirs() }
         val running = installer.process(
             runtime.proot,
             runtime.rootfs,
             workspace,
-            // SSH selects agy's official manual browser URL + one-time code flow.
-            // NativeSpawn supplies a real PTY; PocketDev remains only the terminal.
             mapOf(
                 "SSH_CONNECTION" to "127.0.0.1 1 127.0.0.1 1",
                 "TERM" to "xterm-256color",
                 "NO_COLOR" to "1",
+                "AGY_CLI_DISABLE_AUTO_UPDATE" to "true",
             ),
             listOf(RuntimeInstaller.AGY_GUEST_PATH),
             guestWorkspacePath = "/workspace/antigravity-auth",
@@ -98,6 +94,7 @@ class AntigravityAuthController(
         var renderingScreenCompleted = false
         var privacyScreenCompleted = false
         var workspaceTrustCompleted = false
+        var licenseAnswered = false
         try {
             while (running.isAlive || native.outputFile.length() > offset) {
                 val available = native.outputFile.length() - offset
@@ -114,11 +111,7 @@ class AntigravityAuthController(
                 offset += count
                 output.append(bytes.decodeToString(0, count))
                 val clean = sanitizeTerminalOutput(output.toString()).takeLast(40_000)
-                // Antigravity's renderer asks a real terminal for DEC mode and
-                // Kitty keyboard-protocol status before it paints its UI, and it
-                // may ask again on every new screen. NativeSpawn is pipe-backed,
-                // so answer the standard queries ourselves; `script` forwards
-                // this to agy's PTY unchanged.
+
                 if (handshakeReplies < 5 &&
                     output.length - lastHandshakeReplyLength > 200 &&
                     output.substring(lastHandshakeReplyLength).contains("\u001B[?u")
@@ -134,12 +127,6 @@ class AntigravityAuthController(
                     clean.contains("> 1. Google OAuth", true) &&
                     extractGoogleOAuthUrl(clean) == null
                 ) {
-                    // agy's TUI (Ink) runs the PTY in raw mode. In raw mode
-                    // the kernel does not translate CR to LF, so we must send
-                    // the byte Ink treats as the Enter key (0x0A) explicitly.
-                    // A lone CR is mapped to the arrow-right key and only
-                    // re-paints the menu, while a real terminal transmits
-                    // CR LF on Enter, which Ink accepts even with raw input.
                     running.outputStream.write("\r\n".toByteArray())
                     running.outputStream.flush()
                     loginMenuAdvanced = true
@@ -157,17 +144,31 @@ class AntigravityAuthController(
                         message = str(R.string.rt_agy_finish_sign_in),
                     )
                 }
-                if (isSignedInScreen(clean)) {
+                // Google AI Pro / Workspace accounts show a license picker after OAuth.
+                // Answering it once ensures the license tier & project are flushed to disk
+                // before quitting agy so chat requests don't fail with authentication required.
+                val licensePromptAt = latestLicensePrompt(clean)
+                if (!licenseAnswered && licensePromptAt >= 0 &&
+                    clean.length - licensePromptAt > LICENSE_PROMPT_MIN_CHARS
+                ) {
+                    running.outputStream.write("\r\n".toByteArray())
+                    running.outputStream.flush()
+                    licenseAnswered = true
+                    mutableState.value = mutableState.value.copy(
+                        message = "Selecting Google AI license…",
+                    )
+                }
+                if (clean.contains("Account ineligible", true)) {
+                    val reason = clean.substringAfterLast("Account ineligible", "")
+                        .trimStart(':', ' ').lineSequence().firstOrNull().orEmpty().take(180)
+                    error("Account ineligible: ${reason.ifBlank { "check your Google AI plan" }}")
+                }
+                if (isSignedInScreen(clean, licensePromptAt)) {
                     val email = extractSignedInEmail(clean)
                     mutableState.value = AntigravityAuthState(
                         AntigravityAuthStatus.COMPLETING,
                         message = str(R.string.rt_agy_checking_sign_in),
                     )
-                    // agy shows its main screen before it has finished saving the
-                    // account's tier and project next to the token. Newer releases
-                    // discard a token without them, so killing agy right away left
-                    // every later task with "authentication required". Let it
-                    // settle, then quit cleanly. PocketDev never reads that state.
                     awaitCredentialSettled(running)
                     runCatching {
                         running.outputStream.write("/quit\r\n".toByteArray())
@@ -178,8 +179,6 @@ class AntigravityAuthController(
                         delay(100)
                     }
                     if (running.isAlive) running.destroy()
-                    // Confirm the sign-in works the way tasks use agy: headless,
-                    // without a terminal, before calling the account connected.
                     if (verifySignIn(runtime) == AntigravitySignInCheck.SIGNED_OUT) {
                         onSignedInChanged(false, null)
                         mutableState.value = AntigravityAuthState(
@@ -197,7 +196,6 @@ class AntigravityAuthController(
                     break
                 }
                 if (!colorScreenCompleted && clean.contains("Choose your color scheme", true)) {
-                    // Keep the official terminal color scheme selected by default.
                     running.outputStream.write("\r\n".toByteArray())
                     running.outputStream.flush()
                     colorScreenCompleted = true
@@ -206,8 +204,6 @@ class AntigravityAuthController(
                     clean.contains("no flickering (altscreen)", true) &&
                     clean.contains("Native Terminal experience (inline)", true)
                 ) {
-                    // Select inline rendering, which is the appropriate mode for
-                    // PocketDev's captured PTY output.
                     running.outputStream.write("\u001B[B\r\n".toByteArray())
                     running.outputStream.flush()
                     renderingScreenCompleted = true
@@ -216,14 +212,7 @@ class AntigravityAuthController(
                     clean.contains("Terms of Service & Data Use", true) &&
                     clean.contains("help improve Antigravity CLI", true)
                 ) {
-                    // Optional interaction-data collection is selected by default.
-                    // PocketDev uses the privacy-preserving choice: Space clears
-                    // the checkbox, then two Tabs focus Done and Enter confirms.
-                    val optOutAndFinish = if (clean.contains("[x] Yes", true)) {
-                        " \t\t\r\n"
-                    } else {
-                        "\t\t\r\n"
-                    }
+                    val optOutAndFinish = if (clean.contains("[x] Yes", true)) " \t\t\r\n" else "\t\t\r\n"
                     running.outputStream.write(optOutAndFinish.toByteArray())
                     running.outputStream.flush()
                     privacyScreenCompleted = true
@@ -235,8 +224,6 @@ class AntigravityAuthController(
                     clean.contains("Do you trust the contents of this project", true) &&
                     clean.contains("Yes, I trust this folder", true)
                 ) {
-                    // The authentication workspace is created and owned privately
-                    // by PocketDev and contains no user project files.
                     running.outputStream.write("\r\n".toByteArray())
                     running.outputStream.flush()
                     workspaceTrustCompleted = true
@@ -259,13 +246,13 @@ class AntigravityAuthController(
         } finally {
             if (running.isAlive) running.destroy()
             runCatching { running.outputStream.close() }
-            native.outputFile.delete() // OAuth terminal output is intentionally ephemeral.
+            native.outputFile.delete()
             process = null
             codeSubmitted = false
         }
     }
 
-    /** Waits until agy has written its credential file and stopped changing it. */
+    /** Watches agy's entire state directory so license tier and project files flush cleanly. */
     private suspend fun awaitCredentialSettled(running: Process) {
         val credential = officialCredentialFile()
         var lastSignature = -1L to -1L
@@ -273,7 +260,12 @@ class AntigravityAuthController(
         val startedAt = System.currentTimeMillis()
         while (running.isAlive && System.currentTimeMillis() - startedAt < CREDENTIAL_SETTLE_TIMEOUT_MS) {
             delay(250)
-            val signature = if (credential.isFile) credential.length() to credential.lastModified() else -1L to -1L
+            val signature = if (credential.isFile) {
+                val files = credential.parentFile?.walkTopDown()?.filter(File::isFile)?.toList().orEmpty()
+                files.sumOf(File::length) to (files.maxOfOrNull(File::lastModified) ?: -1L)
+            } else {
+                -1L to -1L
+            }
             val now = System.currentTimeMillis()
             if (signature != lastSignature) {
                 lastSignature = signature
@@ -291,7 +283,7 @@ class AntigravityAuthController(
             runtime.proot,
             runtime.rootfs,
             workspace,
-            emptyMap(),
+            mapOf("AGY_CLI_DISABLE_AUTO_UPDATE" to "true"),
             listOf(RuntimeInstaller.AGY_GUEST_PATH, "models"),
             guestWorkspacePath = "/workspace/antigravity-auth",
             emulateHardLinks = false,
@@ -304,7 +296,7 @@ class AntigravityAuthController(
                 true
             } ?: false
             if (!finished) return@runCatching AntigravitySignInCheck.UNKNOWN
-            antigravitySignInCheck(outputFile.readTailText(4_000), check.waitFor())
+            antigravitySignInCheck(outputFile.readAgyTailText(4_000), check.waitFor())
         } finally {
             if (check.isAlive) check.destroyForcibly()
             outputFile.delete()
@@ -316,8 +308,6 @@ class AntigravityAuthController(
         require(value.isNotBlank()) { str(R.string.rt_agy_paste_code) }
         val running = process ?: error(str(R.string.rt_agy_start_again))
         check(running.isAlive) { str(R.string.rt_agy_session_expired) }
-        // agy's interactive editor runs the PTY in raw mode and treats CR+LF as
-        // the Enter key. LF alone inserts/repaints a line without submitting it.
         running.outputStream.write((value + "\r\n").toByteArray())
         running.outputStream.flush()
         codeSubmitted = true
@@ -336,15 +326,9 @@ class AntigravityAuthController(
             accountEmail = previousEmail,
         )
         try {
-            // Under Android PRoot agy deliberately uses this file instead of a
-            // Linux Secret Service keyring. Deleting this exact app-private file
-            // is the deterministic equivalent of agy's /logout; its contents are
-            // never read, copied, or logged by PocketDev.
             val credential = officialCredentialFile()
             if (credential.exists()) {
-                check(credential.delete()) {
-                    str(R.string.rt_agy_remove_credential_failed)
-                }
+                check(credential.delete()) { str(R.string.rt_agy_remove_credential_failed) }
             }
             check(!hasOfficialCredential()) { str(R.string.rt_agy_logout_incomplete) }
             onSignedInChanged(false, null)
@@ -375,17 +359,9 @@ class AntigravityAuthController(
 
 internal fun extractGoogleOAuthUrl(output: String): String? {
     val compact = output.replace(Regex("[\\r\\n\\t ]+"), "")
-    // agy's Ink renderer wraps the URL across terminal rows. Removing that
-    // whitespace reconstructs it, but the next rendered labels may then become
-    // adjacent to the URL. The PKCE `state` value is the final parameter emitted
-    // by agy, so terminate at its base64url-safe value instead of consuming TUI
-    // copy such as "Copy and paste the URL".
     GOOGLE_OAUTH_URL.find(compact)?.value
         ?.takeIf { "client_id=" in it && "code_challenge=" in it }
         ?.let { return it }
-    // Fallback for post-menu screens that print the browser URL in a different
-    // shape (wrapped lines, shortened query display). Only apply once the login
-    // menu has left the screen so help text cannot produce a false positive.
     if (!output.contains("Select login method", true) &&
         (output.contains("browser", true) || output.contains("visit", true) ||
             output.contains("open", true) || output.contains("code", true) ||
@@ -403,11 +379,6 @@ internal fun extractGoogleOAuthUrl(output: String): String? {
 
 internal enum class AntigravitySignInCheck { SIGNED_IN, SIGNED_OUT, UNKNOWN }
 
-/**
- * Classifies `agy models`, which needs a usable sign-in but no model call. Only
- * an explicit "not signed in" answer counts as failure; network trouble must not
- * sign the user out.
- */
 internal fun antigravitySignInCheck(output: String, exitCode: Int): AntigravitySignInCheck {
     val value = output.replace(Regex("\\s+"), " ")
     return when {
@@ -416,6 +387,35 @@ internal fun antigravitySignInCheck(output: String, exitCode: Int): AntigravityS
         else -> AntigravitySignInCheck.UNKNOWN
     }
 }
+
+internal fun latestLicensePrompt(output: String): Int = maxOf(
+    output.lastIndexOf("Select available license", ignoreCase = true),
+    output.lastIndexOf("Select License", ignoreCase = true),
+)
+
+internal fun isSignedInScreen(output: String, licensePromptAt: Int = latestLicensePrompt(output)): Boolean {
+    if (output.contains("Account ineligible", true)) return false
+    if (licensePromptAt >= 0) {
+        return output.substring(licensePromptAt).contains("for shortcuts", true)
+    }
+    return output.contains("for shortcuts", true) ||
+        (output.contains("Antigravity CLI", true) && output.contains("Google AI", true))
+}
+
+private fun extractSignedInEmail(output: String): String? =
+    Regex("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", RegexOption.IGNORE_CASE)
+        .findAll(output)
+        .map { it.value }
+        .firstOrNull { !it.endsWith(".apps.googleusercontent.com", ignoreCase = true) }
+
+private fun File.readAgyTailText(maxBytes: Int): String = runCatching {
+    if (!isFile || length() <= 0L) return@runCatching ""
+    val bytes = minOf(length(), maxBytes.toLong()).toInt()
+    RandomAccessFile(this, "r").use { file ->
+        file.seek(file.length() - bytes)
+        ByteArray(bytes).also(file::readFully).toString(Charsets.UTF_8)
+    }
+}.getOrDefault("")
 
 private val AGY_SIGNED_OUT_MARKERS = listOf(
     "please sign in",
@@ -427,19 +427,10 @@ private val AGY_SIGNED_OUT_MARKERS = listOf(
 )
 
 private const val CREDENTIAL_SETTLE_TIMEOUT_MS = 20_000L
-private const val CREDENTIAL_STABLE_MS = 3_000L
-private const val QUIT_WAIT_STEPS = 100 // 10 seconds
+private const val CREDENTIAL_STABLE_MS = 5_000L
+private const val QUIT_WAIT_STEPS = 100
 private const val SIGN_IN_CHECK_TIMEOUT_MS = 90_000L
-
-private fun isSignedInScreen(output: String): Boolean =
-    output.contains("for shortcuts", true) ||
-        (output.contains("Antigravity CLI", true) && output.contains("Google AI", true))
-
-private fun extractSignedInEmail(output: String): String? =
-    Regex("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", RegexOption.IGNORE_CASE)
-        .findAll(output)
-        .map { it.value }
-        .firstOrNull { !it.endsWith(".apps.googleusercontent.com", ignoreCase = true) }
+private const val LICENSE_PROMPT_MIN_CHARS = 40
 
 private val URL_CHARACTERS = ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
     "-._~:/?#[]@!$&'()*+,;=%").toSet()

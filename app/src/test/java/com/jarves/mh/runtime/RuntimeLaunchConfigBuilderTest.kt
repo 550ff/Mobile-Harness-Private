@@ -75,9 +75,11 @@ class RuntimeLaunchConfigBuilderTest {
             ProviderProfile(ProviderKind.LLM_ROUTER),
             authToken = "temporary-openrouter-secret",
             localGatewayUrl = "http://127.0.0.1:23456",
+            localGatewayToken = "local-session-secret",
         )
 
         assertEquals("http://127.0.0.1:23456", config.environment["ANTHROPIC_BASE_URL"])
+        assertEquals("X-Forge-Gateway-Token: local-session-secret", config.environment["ANTHROPIC_CUSTOM_HEADERS"])
     }
 
     @Test
@@ -96,6 +98,61 @@ class RuntimeLaunchConfigBuilderTest {
     @Test(expected = IllegalArgumentException::class)
     fun claudeSubscriptionRequiresToken() {
         RuntimeLaunchConfigBuilder.build(ProviderProfile(ProviderKind.CLAUDE))
+    }
+
+    @Test
+    fun optionalBackgroundModelAlsoAppliesToClaudeSubscription() {
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(
+                kind = ProviderKind.CLAUDE,
+                backgroundModel = "claude-haiku-4-5",
+            ),
+            authToken = "subscription-token",
+        )
+
+        assertEquals("subscription-token", config.environment["CLAUDE_CODE_OAUTH_TOKEN"])
+        assertEquals("claude-haiku-4-5", config.environment["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals("claude-haiku-4-5", config.environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
+        assertEquals("claude-haiku-4-5", config.environment["CLAUDE_CODE_SUBAGENT_MODEL"])
+        assertEquals("1", config.environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"])
+    }
+
+    @Test
+    fun optionalBackgroundModelIsForcedForSubagentsWithoutChangingMainModel() {
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(
+                kind = ProviderKind.LLM_ROUTER,
+                baseUrl = "https://openrouter.ai/api/v1",
+                model = "anthropic/claude-sonnet-4.6",
+                backgroundModel = "anthropic/claude-haiku-4.5",
+            ),
+            authToken = "test-key",
+            localGatewayUrl = "http://127.0.0.1:23456",
+        )
+
+        assertEquals("anthropic/claude-sonnet-4.6", config.environment["ANTHROPIC_MODEL"])
+        assertEquals("anthropic/claude-sonnet-4.6", config.environment["ANTHROPIC_DEFAULT_SONNET_MODEL"])
+        assertEquals("anthropic/claude-haiku-4.5", config.environment["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals("anthropic/claude-haiku-4.5", config.environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
+        assertEquals("anthropic/claude-haiku-4.5", config.environment["CLAUDE_CODE_SUBAGENT_MODEL"])
+        assertEquals("1", config.environment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"])
+    }
+
+    @Test
+    fun noBackgroundModelDoesNotForceAnyModelOverride() {
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(
+                kind = ProviderKind.CUSTOM,
+                baseUrl = "https://gateway.example",
+                model = "main-model",
+            ),
+            authToken = "test-key",
+        )
+
+        assertEquals("main-model", config.environment["ANTHROPIC_MODEL"])
+        assertEquals("main-model", config.environment["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals("main-model", config.environment["CLAUDE_CODE_SUBAGENT_MODEL"])
+        assertFalse(config.environment.containsKey("CLAUDE_CODE_SUBAGENT_MODEL_FORCE"))
     }
 
     @Test
