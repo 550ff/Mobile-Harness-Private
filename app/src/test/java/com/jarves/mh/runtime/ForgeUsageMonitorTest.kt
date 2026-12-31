@@ -2,6 +2,8 @@ package com.jarves.mh.runtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,6 +14,8 @@ class ForgeUsageMonitorTest {
         assertTrue(ForgeUsageMonitor.isQuotaOrCreditFailure("HTTP 429 RESOURCE_EXHAUSTED: quota exceeded"))
         assertTrue(ForgeUsageMonitor.isQuotaOrCreditFailure("Rate limit reached, try again later"))
         assertFalse(ForgeUsageMonitor.isQuotaOrCreditFailure("Connection verified"))
+        assertFalse(ForgeUsageMonitor.isQuotaOrCreditFailure("Quota remaining: 82%"))
+        assertFalse(ForgeUsageMonitor.isQuotaOrCreditFailure("Latency 429ms"))
         assertFalse(ForgeUsageMonitor.isQuotaOrCreditFailure(null))
     }
 
@@ -50,5 +54,45 @@ class ForgeUsageMonitorTest {
 
         val signedOut = ForgeUsageMonitor.parseAgyStatusOutput("Please sign in first", exitCode = 1)
         assertEquals(AgyQuotaHealth.SIGNED_OUT, signedOut.health)
+    }
+
+    @Test
+    fun parsesStructuredUsageJsonWithBucketsAndResetCountdown() {
+        val now = java.time.Instant.parse("2026-12-31T10:00:00Z").toEpochMilli()
+        val json = """
+            {
+              "plan": "Google AI Pro",
+              "account": "dev@example.com",
+              "buckets": [
+                {"label": "Gemini 5h", "window": "5h", "remaining_fraction": 0.82, "reset_time": "2026-12-31T13:14:00Z"},
+                {"label": "Gemini Weekly", "window": "weekly", "remaining_percent": 12, "reset_time": "2027-01-05T12:00:00Z"}
+              ]
+            }
+        """.trimIndent()
+        val report = ForgeUsageMonitor.parseAgyUsageJson(json, nowMillis = now)
+        assertNotNull(report)
+        assertEquals(AgyQuotaHealth.LOW, report!!.health)
+        assertEquals("Google AI Pro", report.planLabel)
+        assertEquals("dev@example.com", report.accountEmail)
+        assertEquals(2, report.buckets.size)
+        assertEquals(82, report.buckets[0].remainingPercent)
+        assertEquals("3h 14m", report.buckets[0].resetInLabel)
+        assertEquals(12, report.buckets[1].remainingPercent)
+        assertEquals("Weekly", report.buckets[1].windowLabel)
+    }
+
+    @Test
+    fun parsesSlashUsageWrappedResponseAndRejectsModelListOnlyOutput() {
+        val wrapped = """
+            {"result":{"response":"Gemini 5h: 74% remaining (resets in 2h 10m)\nClaude Weekly: 90% remaining"}}
+        """.trimIndent()
+        val report = ForgeUsageMonitor.parseAgyUsageJson(wrapped)
+        assertNotNull(report)
+        assertEquals(2, report!!.buckets.size)
+        assertEquals(74, report.buckets[0].remainingPercent)
+        assertEquals("2h 10m", report.buckets[0].resetInLabel)
+
+        val modelsOnly = "* gemini-4-argon-high\n* claude-sonnet-4-6"
+        assertNull(ForgeUsageMonitor.parseAgyUsageJson(modelsOnly))
     }
 }

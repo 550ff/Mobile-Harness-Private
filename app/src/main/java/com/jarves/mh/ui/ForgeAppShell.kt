@@ -26,15 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +48,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -62,6 +60,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -76,8 +75,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,7 +86,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -95,7 +93,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,6 +106,7 @@ import com.jarves.mh.model.Project
 import com.jarves.mh.runtime.AgyLiveUsageReport
 import com.jarves.mh.runtime.AgyQuotaHealth
 import com.jarves.mh.runtime.AntigravityAuthStatus
+import com.jarves.mh.runtime.ForgeAutoEnvironment
 import com.jarves.mh.runtime.ForgeInstallPhase
 import com.jarves.mh.runtime.ForgeMcpPluginManager
 import com.jarves.mh.runtime.ForgeRuntimeManager
@@ -130,14 +128,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class ShellTermLine(val cmd: String, val out: String, val exit: Int)
+private data class PendingEnvPrompt(
+    val prompt: String,
+    val stack: DevStack,
+    val label: String,
+    val failedMessage: String? = null,
+)
 
 /**
- * Unified Antigravity Mobile Studio (120Hz Glassmorphism Shell).
- * - One clean agent identity: Antigravity (zero legacy Claude/DSH UI clutter).
- * - One-click live switch between Google Account and FreeLLMAPI Tokens.
- * - Live account/quota monitoring + automatic FreeLLM switch banner on quota limits.
- * - Direct Remote GitHub MCP plugin (no local repo cloning).
- * - One-tap native Android APK builder + Workspace File Viewer + Shell + Dev Stacks.
+ * Pure OLED black & white iOS Antigravity Studio shell (120Hz optimized):
+ * - Minimal text, high-contrast B&W hierarchy, zero blue haze.
+ * - Real live Antigravity `/usage` quota bars & reset timers.
+ * - Automatic prompt-based environment provisioning (Android SDK / Python).
+ * - One-tap embedded Web/PWA Preview + One-tap Native APK Build & Install.
+ * - One-click switch between Google Account and FreeLLMAPI tokens.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,21 +163,22 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     var showSystemSheet by rememberSaveable { mutableStateOf(false) }
     var showShellSheet by rememberSaveable { mutableStateOf(false) }
     var showModelSheet by rememberSaveable { mutableStateOf(false) }
+    var showWebPreview by rememberSaveable { mutableStateOf(false) }
     var showNewSessionDialog by rememberSaveable { mutableStateOf(false) }
     var newSessionName by rememberSaveable { mutableStateOf("") }
     var newSessionTemplate by rememberSaveable { mutableStateOf<AndroidTemplate?>(null) }
     var manageProject by remember { mutableStateOf<Project?>(null) }
     var renameText by remember { mutableStateOf("") }
-    var sidebarSearch by rememberSaveable { mutableStateOf("") }
-
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var input by rememberSaveable { mutableStateOf("") }
-    var showActivityTrace by remember { mutableStateOf(false) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var lastToastSeen by remember { mutableStateOf<String?>(null) }
     var liveAgyModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var syncingModels by remember { mutableStateOf(false) }
     var switchingTokenMode by remember { mutableStateOf(false) }
+    var refreshingQuota by remember { mutableStateOf(false) }
     var localAndroidDetected by remember { mutableStateOf(false) }
+    var webPreviewRoot by remember { mutableStateOf<File?>(null) }
 
     var agyUsageReport by remember { mutableStateOf(AgyLiveUsageReport()) }
     var freeUsageReport by remember { mutableStateOf(FreeLlmLiveUsageReport()) }
@@ -182,6 +187,10 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     var lastRecordedUsageTotal by remember { mutableLongStateOf(0L) }
     var quotaBannerVisible by remember { mutableStateOf(false) }
     var lastOpenedAuthUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Automatic prompt-based environment provisioning state
+    var pendingEnvPrompt by remember { mutableStateOf<PendingEnvPrompt?>(null) }
+    var sawEnvInstalling by remember { mutableStateOf(false) }
 
     val termLines = remember { mutableStateListOf<ShellTermLine>() }
     val listState = rememberLazyListState()
@@ -210,7 +219,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    // Initial fast inspection + MCP sync
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             ForgeRuntimeManager.inspect(context)
@@ -221,7 +229,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         freeUsageReport = ForgeUsageMonitor.probeFreeLlmUsage(context)
     }
 
-    // Auto-open browser when Google OAuth URL arrives
     LaunchedEffect(state.antigravityAuth.authorizationUrl) {
         val url = state.antigravityAuth.authorizationUrl ?: return@LaunchedEffect
         if (url != lastOpenedAuthUrl) {
@@ -232,31 +239,53 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
     LaunchedEffect(state.projects.size, state.activeProject?.id) {
         if (state.activeProject == null && state.projects.isNotEmpty()) {
-            val latest = state.projects.maxByOrNull { it.updatedAtMillis }
-            if (latest != null) viewModel.openProject(latest)
+            viewModel.openProject(state.projects.maxByOrNull { it.updatedAtMillis } ?: state.projects.first())
         }
     }
 
-    // Zero-subprocess Android Gradle project detection for current & older projects
-    LaunchedEffect(state.activeProject?.id, state.activeProject?.rootPath, state.changes.size) {
+    // Zero-subprocess Android & Web/PWA workspace detection
+    LaunchedEffect(state.activeProject?.id, state.activeProject?.rootPath, state.changes.size, state.isRunning) {
         val project = state.activeProject
-        localAndroidDetected = if (project == null) {
-            false
+        if (project == null) {
+            localAndroidDetected = false
+            webPreviewRoot = null
         } else {
-            withContext(Dispatchers.IO) {
+            val (android, webRoot) = withContext(Dispatchers.IO) {
                 val root = ForgeWorkspaceIntel.resolveProjectRoot(context.filesDir, project.id, project.rootPath)
-                findAndroidProjectRoot(root) != null
+                (findAndroidProjectRoot(root) != null) to ForgeAutoEnvironment.findWebPreviewRoot(root)
             }
+            localAndroidDetected = android
+            webPreviewRoot = webRoot
         }
     }
 
-    // Track real token usage per completed task & detect Google quota limits automatically
+    // Track real token usage & detect quota limits
     LaunchedEffect(state.lastTaskUsage, state.isRunning) {
         val last = state.lastTaskUsage
         if (!state.isRunning && last != null && last.totalTokens > 0L && last.totalTokens != lastRecordedUsageTotal) {
             lastRecordedUsageTotal = last.totalTokens
             sessionTokensUsed += last.totalTokens
             sessionTurns += 1
+        }
+    }
+
+    // Watch auto-provisioned DevStack install and auto-dispatch queued prompt once ready
+    LaunchedEffect(state.devStackInstalling, state.installedDevStacks, state.devStackMessage) {
+        val pending = pendingEnvPrompt ?: return@LaunchedEffect
+        if (state.devStackInstalling == pending.stack) {
+            sawEnvInstalling = true
+        } else if (sawEnvInstalling && state.devStackInstalling == null) {
+            sawEnvInstalling = false
+            if (pending.stack in state.installedDevStacks) {
+                val toSend = pending.prompt
+                pendingEnvPrompt = null
+                toastText = "${pending.label} ready"
+                viewModel.sendPrompt(toSend)
+            } else {
+                pendingEnvPrompt = pending.copy(
+                    failedMessage = state.devStackMessage?.take(90) ?: "${pending.label} install failed",
+                )
+            }
         }
     }
 
@@ -269,7 +298,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 agyUsageReport = agyUsageReport.copy(health = AgyQuotaHealth.EXHAUSTED, quotaSummary = msg.take(90))
                 quotaBannerVisible = true
             }
-            delay(2_400L)
+            delay(2_200L)
             if (toastText == msg) toastText = null
         }
         val latestReply = state.messages.lastOrNull()?.takeIf { !it.fromUser }?.text
@@ -287,11 +316,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             syncingModels = false
             res.onSuccess { list ->
                 liveAgyModels = list
-                agyUsageReport = agyUsageReport.copy(
-                    health = if (agyUsageReport.health == AgyQuotaHealth.UNKNOWN) AgyQuotaHealth.ACTIVE else agyUsageReport.health,
-                    modelsAvailable = list.size,
-                    accountEmail = state.antigravityAuth.accountEmail ?: agyUsageReport.accountEmail,
-                )
                 if (state.antigravityModel.isBlank() || state.antigravityModel !in list) {
                     viewModel.setAntigravityModel(list.first())
                 }
@@ -306,86 +330,82 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     }
 
     fun refreshLiveUsageNow() {
+        if (refreshingQuota) return
+        refreshingQuota = true
         scope.launch {
-            freeUsageReport = ForgeUsageMonitor.probeFreeLlmUsage(context)
-            if (runtime.agyReady && agySignedIn) {
-                agyUsageReport = ForgeUsageMonitor.probeAntigravityQuota(
-                    context = context,
-                    fallbackEmail = state.antigravityAuth.accountEmail,
-                )
-                if (agyUsageReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) {
-                    quotaBannerVisible = true
+            try {
+                freeUsageReport = ForgeUsageMonitor.probeFreeLlmUsage(context)
+                if (runtime.agyReady && agySignedIn) {
+                    agyUsageReport = ForgeUsageMonitor.probeAntigravityQuota(
+                        context = context,
+                        fallbackEmail = state.antigravityAuth.accountEmail,
+                    )
+                    if (agyUsageReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) {
+                        quotaBannerVisible = true
+                    }
                 }
+            } finally {
+                refreshingQuota = false
             }
         }
     }
 
     LaunchedEffect(state.antigravityAuth.status, runtime.agyReady) {
-        if (runtime.agyReady && agySignedIn && liveAgyModels.isEmpty()) {
-            syncAgyModelsNow()
+        if (runtime.agyReady && agySignedIn) {
+            if (liveAgyModels.isEmpty()) syncAgyModelsNow()
+            if (agyUsageReport.checkedAtMillis == 0L) refreshLiveUsageNow()
         }
     }
 
-    // One-click switch to Google Antigravity account
     fun switchToGoogleMode() {
         if (state.isRunning) {
-            toastText = "Stop the running task first"
+            toastText = "Stop task first"
             return
         }
         quotaBannerVisible = false
         viewModel.selectAgent(AgentKind.ANTIGRAVITY)
-        scope.launch {
-            withContext(Dispatchers.IO) { ForgeMcpPluginManager.syncToRuntimes(context) }
-        }
-        if (!runtime.agyReady) {
+        scope.launch { withContext(Dispatchers.IO) { ForgeMcpPluginManager.syncToRuntimes(context) } }
+        if (!runtime.agyReady || !agySignedIn) {
             showUsageSheet = true
-            toastText = "Install Antigravity to use Google mode"
-        } else if (!agySignedIn) {
-            showUsageSheet = true
-            toastText = "Sign in with Google"
         } else {
-            toastText = "Switched to Google Account"
+            toastText = "Google active"
         }
     }
 
-    // One-click seamless switch to FreeLLMAPI Tokens (installs runner/boots gateway/links key automatically)
     fun switchToFreeLlmMode(modelOverride: String? = null) {
         if (switchingTokenMode) return
         if (state.isRunning) {
-            toastText = "Stop the running task first"
+            toastText = "Stop task first"
             return
         }
         switchingTokenMode = true
         quotaBannerVisible = false
         scope.launch {
             try {
-                // 1. Ensure FreeLLM local runtime bridge exists (silently, no user-facing jargon)
                 val rtStatus = withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
                 if (!rtStatus.claudeReady) {
-                    toastText = "Preparing FreeLLM runtime…"
+                    toastText = "Preparing runtime…"
                     val installRes = ForgeRuntimeManager.installSingleAgent(context, AgentKind.CLAUDE_CODE)
                     if (installRes.isFailure) {
-                        toastText = installRes.exceptionOrNull()?.message?.take(64) ?: "FreeLLM runtime setup failed"
+                        toastText = installRes.exceptionOrNull()?.message?.take(64) ?: "Runtime setup failed"
                         return@launch
                     }
                     viewModel.retryStartup()
                 }
-                // 2. Ensure FreeLLMAPI gateway is installed & running
                 if (!FreeLlmApiController.isInstalled(context)) {
                     FreeLlmApiService.install(context, autoStart = true)
                     showUsageSheet = true
-                    toastText = "Installing FreeLLMAPI gateway…"
+                    toastText = "Installing FreeLLM…"
                     return@launch
                 }
                 if (!withContext(Dispatchers.IO) { FreeLlmApiController.checkAndSyncHealth(context) }) {
-                    toastText = "Starting FreeLLMAPI…"
+                    toastText = "Starting FreeLLM…"
                     runCatching { FreeLlmApiService.ensureRunning(context) }.onFailure { err ->
                         showUsageSheet = true
-                        toastText = err.message?.take(64) ?: "Could not start FreeLLMAPI"
+                        toastText = err.message?.take(64) ?: "Could not start FreeLLM"
                         return@launch
                     }
                 }
-                // 3. Probe models & link unified key directly into active session
                 val liveFree = ForgeUsageMonitor.probeFreeLlmUsage(context)
                 freeUsageReport = liveFree
                 val chosenModel = modelOverride?.trim()?.takeIf(String::isNotEmpty)
@@ -401,18 +421,14 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 when (connectRes) {
                     is FreeLlmApiConnectResult.Connected -> {
                         viewModel.selectAgent(AgentKind.CLAUDE_CODE)
-                        if (!rawKey.isNullOrBlank()) {
-                            viewModel.finishOnboarding(connectRes.profile, rawKey)
-                        }
-                        toastText = "FreeLLM active · ${connectRes.profile.model}"
+                        if (!rawKey.isNullOrBlank()) viewModel.finishOnboarding(connectRes.profile, rawKey)
+                        toastText = "FreeLLM · ${connectRes.profile.model}"
                     }
                     is FreeLlmApiConnectResult.MissingKey -> {
                         showUsageSheet = true
-                        toastText = "Open FreeLLM Keys dashboard once to initialize"
+                        toastText = "Open FreeLLM Keys once"
                     }
-                    is FreeLlmApiConnectResult.Failed -> {
-                        toastText = connectRes.reason.take(64)
-                    }
+                    is FreeLlmApiConnectResult.Failed -> toastText = connectRes.reason.take(64)
                 }
             } finally {
                 switchingTokenMode = false
@@ -426,9 +442,10 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             lastVisible >= (listState.layoutInfo.totalItemsCount - 3).coerceAtLeast(0)
         }
     }
-    LaunchedEffect(state.messages.size, state.isRunning) {
+
+    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
         if (state.messages.isNotEmpty() && shouldAutoScroll) {
-            listState.animateScrollToItem(state.messages.lastIndex)
+            listState.scrollToItem(state.messages.lastIndex)
         }
     }
 
@@ -438,46 +455,60 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         if (state.activeProject == null) {
             viewModel.createQuickProject()
         }
-        input = ""
+        val project = state.activeProject
+        val rootDir = project?.let {
+            ForgeWorkspaceIntel.resolveProjectRoot(context.filesDir, it.id, it.rootPath)
+        }
+        val envPlan = ForgeAutoEnvironment.detectPromptRequirements(text, rootDir)
+        val missingStack = envPlan.requiredStack?.takeIf { it !in state.installedDevStacks }
+        if (missingStack != null && state.devStackInstalling == null) {
+            pendingEnvPrompt = PendingEnvPrompt(
+                prompt = text,
+                stack = missingStack,
+                label = envPlan.label ?: missingStack.label,
+            )
+            sawEnvInstalling = false
+            viewModel.installDevStack(missingStack)
+            return
+        }
         viewModel.sendPrompt(text)
     }
 
     val activeModelLabel = if (usingFreeLlm) {
         state.provider.model.ifBlank { "FreeLLM" }
     } else {
-        state.antigravityModel.ifBlank { "Antigravity" }
+        state.antigravityModel.ifBlank { "AGY" }
     }
 
-    // New Workspace / Android App Dialog
+    val quotaChipLabel = when {
+        usingFreeLlm -> "Free"
+        agyReport.buckets.isNotEmpty() -> "${agyReport.buckets.minOf { it.remainingPercent }}%"
+        agyReport.health == AgyQuotaHealth.EXHAUSTED -> "Limit"
+        else -> "Quota"
+    }
+
     if (showNewSessionDialog) {
         AlertDialog(
             onDismissRequest = { showNewSessionDialog = false },
-            containerColor = Color(0xF5141720),
-            titleContentColor = ForgeGlass.Ink,
+            containerColor = ForgeGlass.SheetBg,
+            titleContentColor = Color.White,
             textContentColor = ForgeGlass.Muted,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("New Workspace", fontSize = 19.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text("New Project", fontSize = 19.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = newSessionName,
                         onValueChange = { newSessionName = it },
                         singleLine = true,
-                        placeholder = { Text("App or workspace name") },
+                        placeholder = { Text("Name") },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GlassChip("General", newSessionTemplate == null) { newSessionTemplate = null }
-                        GlassChip("Compose", newSessionTemplate == AndroidTemplate.COMPOSE) { newSessionTemplate = AndroidTemplate.COMPOSE }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassChip("Android", newSessionTemplate == AndroidTemplate.COMPOSE) { newSessionTemplate = AndroidTemplate.COMPOSE }
                         GlassChip("XML", newSessionTemplate == AndroidTemplate.XML) { newSessionTemplate = AndroidTemplate.XML }
-                    }
-                    if (newSessionTemplate != null) {
-                        Text(
-                            "Pre-configured for one-tap on-device APK builds — no terminal commands needed.",
-                            fontSize = 11.sp,
-                            color = ForgeGlass.Muted,
-                        )
+                        GlassChip("Empty", newSessionTemplate == null) { newSessionTemplate = null }
                     }
                 }
             },
@@ -485,7 +516,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 GlassActionPill(
                     label = "Create",
                     primary = true,
-                    height = 38.dp,
+                    height = 40.dp,
                     enabled = newSessionName.isNotBlank(),
                     onClick = {
                         val title = newSessionName.trim()
@@ -507,37 +538,31 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     manageProject?.let { target ->
         AlertDialog(
             onDismissRequest = { manageProject = null },
-            containerColor = Color(0xF5141720),
-            titleContentColor = ForgeGlass.Ink,
+            containerColor = ForgeGlass.SheetBg,
+            titleContentColor = Color.White,
             textContentColor = ForgeGlass.Muted,
-            shape = RoundedCornerShape(22.dp),
-            title = { Text("Workspace", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Workspace", fontSize = 19.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
                     singleLine = true,
-                    placeholder = { Text("Title") },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                 )
             },
             confirmButton = {
-                TextButton(
-                    enabled = renameText.isNotBlank(),
-                    onClick = {
-                        viewModel.renameProject(target.id, renameText.trim())
-                        manageProject = null
-                    },
-                ) { Text("Save", color = ForgeGlass.Ink, fontWeight = FontWeight.SemiBold) }
+                GlassActionPill("Save", true, height = 40.dp, enabled = renameText.isNotBlank()) {
+                    viewModel.renameProject(target.id, renameText.trim())
+                    manageProject = null
+                }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteProject(target.id)
-                        manageProject = null
-                    },
-                ) { Text("Delete", color = ForgeGlass.Red) }
+                TextButton(onClick = {
+                    viewModel.deleteProject(target.id)
+                    manageProject = null
+                }) { Text("Delete", color = ForgeGlass.Muted) }
             },
         )
     }
@@ -551,6 +576,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             sessionTokensUsed = sessionTokensUsed,
             sessionTurns = sessionTurns,
             switchingMode = switchingTokenMode,
+            refreshingQuota = refreshingQuota,
             onRefreshQuota = { refreshLiveUsageNow() },
             onSwitchToGoogle = { switchToGoogleMode() },
             onSwitchToFreeLlm = { model -> switchToFreeLlmMode(model) },
@@ -573,6 +599,14 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             projectDetected = isAndroidProject,
             onToast = { toastText = it },
             onDismiss = { showBuildSheet = false },
+        )
+    }
+
+    if (showWebPreview && webPreviewRoot != null) {
+        ForgeWebPreviewSheet(
+            title = state.activeProject?.name ?: "Preview",
+            rootDir = webPreviewRoot!!,
+            onDismiss = { showWebPreview = false },
         )
     }
 
@@ -605,8 +639,8 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             },
             onRun = { cmd ->
                 scope.launch {
-                    val res = withContext(Dispatchers.IO) { runGuestShellCommand(context, cmd) }
-                    termLines.add(res)
+                    val out = withContext(Dispatchers.IO) { runGuestShell(context, cmd) }
+                    termLines.add(out)
                 }
             },
             onDismiss = { showShellSheet = false },
@@ -621,9 +655,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             freeModels = freeUsageReport.models,
             syncing = syncingModels,
             switchingMode = switchingTokenMode,
-            onSync = {
-                if (usingFreeLlm) refreshLiveUsageNow() else syncAgyModelsNow()
-            },
+            onSync = { if (usingFreeLlm) refreshLiveUsageNow() else syncAgyModelsNow() },
             onPickAgyModel = {
                 viewModel.setAntigravityModel(it)
                 showModelSheet = false
@@ -647,15 +679,12 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        scrimColor = Color.Black.copy(alpha = 0.58f),
+        scrimColor = Color(0xBB000000),
         drawerContent = {
             ModalDrawerSheet(
+                modifier = Modifier.width(292.dp).fillMaxHeight(),
                 drawerContainerColor = ForgeGlass.DrawerBg,
-                drawerContentColor = ForgeGlass.Ink,
-                modifier = Modifier
-                    .width(292.dp)
-                    .fillMaxHeight()
-                    .border(0.8.dp, ForgeGlass.Hairline),
+                drawerContentColor = Color.White,
             ) {
                 Column(
                     modifier = Modifier
@@ -665,15 +694,14 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // Brand
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             AntigravityLogoMark(size = 26.dp)
-                            Text("Antigravity", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp, color = ForgeGlass.Ink)
+                            Text("Antigravity", fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = Color.White)
                         }
                         Text("v${BuildConfig.VERSION_NAME}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = ForgeGlass.Subtle)
                     }
@@ -684,17 +712,17 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             primary = true,
                             modifier = Modifier.weight(1f),
                             height = 40.dp,
-                            leading = { Icon(Icons.Default.Add, null, tint = ForgeGlass.PearlInk, modifier = Modifier.size(16.dp)) },
+                            leading = { Icon(Icons.Default.Add, null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
-                                viewModel.createQuickProject()
                                 scope.launch { drawerState.close() }
+                                viewModel.createQuickProject()
                             },
                         )
                         GlassActionPill(
                             label = "App",
                             primary = false,
                             height = 40.dp,
-                            leading = { Icon(Icons.Default.Android, null, tint = ForgeGlass.Ink, modifier = Modifier.size(15.dp)) },
+                            leading = { Icon(Icons.Default.Android, null, tint = Color.White, modifier = Modifier.size(15.dp)) },
                             onClick = {
                                 scope.launch { drawerState.close() }
                                 newSessionTemplate = AndroidTemplate.COMPOSE
@@ -706,36 +734,35 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x660A0B0F))
-                            .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp),
+                            .clip(CircleShape)
+                            .background(ForgeGlass.GlassHigh)
+                            .border(0.6.dp, ForgeGlass.Hairline, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Default.Search, null, tint = ForgeGlass.Subtle, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(8.dp))
                         BasicTextField(
-                            value = sidebarSearch,
-                            onValueChange = { sidebarSearch = it },
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = ForgeGlass.Ink, fontSize = 12.5.sp),
-                            cursorBrush = SolidColor(ForgeGlass.Pearl),
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            cursorBrush = SolidColor(Color.White),
                             modifier = Modifier.weight(1f),
                             decorationBox = { inner ->
-                                if (sidebarSearch.isEmpty()) Text("Search sessions…", fontSize = 12.5.sp, color = ForgeGlass.Subtle)
+                                if (searchQuery.isEmpty()) Text("Search", fontSize = 13.sp, color = ForgeGlass.Subtle)
                                 inner()
                             },
                         )
                     }
 
-                    Text("Workspaces", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Subtle, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
-
-                    val filteredSessions = remember(state.projects, sidebarSearch) {
-                        val q = sidebarSearch.trim()
-                        val sorted = state.projects.sortedByDescending { it.updatedAtMillis }
-                        if (q.isEmpty()) sorted else sorted.filter { it.name.contains(q, ignoreCase = true) }
+                    val filteredSessions = remember(state.projects, searchQuery) {
+                        val q = searchQuery.trim()
+                        state.projects
+                            .sortedByDescending { it.updatedAtMillis }
+                            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
                     }
+
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -743,10 +770,10 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         if (filteredSessions.isEmpty()) {
                             item {
                                 Text(
-                                    "No sessions yet",
+                                    "No workspaces",
                                     fontSize = 12.5.sp,
                                     color = ForgeGlass.Subtle,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                                 )
                             }
                         } else {
@@ -755,27 +782,23 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) Color(0x28FFFFFF) else Color.Transparent)
-                                        .then(
-                                            if (active) Modifier.border(0.6.dp, ForgeGlass.RimTop, RoundedCornerShape(10.dp))
-                                            else Modifier,
-                                        )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (active) ForgeGlass.GlassHigh else Color.Transparent)
                                         .clickable {
                                             viewModel.openProject(p)
                                             scope.launch { drawerState.close() }
                                         }
-                                        .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         p.name,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) ForgeGlass.Ink else ForgeGlass.Muted,
+                                        color = if (active) Color.White else ForgeGlass.Muted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(vertical = 5.dp),
+                                        modifier = Modifier.weight(1f),
                                     )
                                     IconButton(
                                         onClick = {
@@ -791,71 +814,22 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
                     HorizontalDivider(color = ForgeGlass.Hairline)
 
-                    Text("Account & Tools", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Subtle, modifier = Modifier.padding(start = 4.dp))
-                    SidebarStatusRow(
-                        label = "Google & Quota",
-                        status = when {
-                            runtime.agyUpdateNeeded -> "Update"
-                            !runtime.agyReady -> "Install"
-                            agyUsageReport.health == AgyQuotaHealth.EXHAUSTED -> "Limit Hit"
-                            agySignedIn -> if (!usingFreeLlm) "Active" else "Ready"
-                            else -> "Sign in"
-                        },
-                        dotColor = when {
-                            agyUsageReport.health == AgyQuotaHealth.EXHAUSTED -> ForgeGlass.Red
-                            runtime.agyReady && agySignedIn -> ForgeGlass.Green
-                            else -> ForgeGlass.Subtle
-                        },
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showUsageSheet = true
-                        },
-                    )
-                    SidebarStatusRow(
-                        label = "FreeLLM Tokens",
-                        status = when {
-                            usingFreeLlm && gateway.running -> "Active"
-                            gateway.running -> "1-Tap"
-                            gateway.phase == FreeLlmApiPhase.INSTALLING -> "Installing"
-                            gateway.installed -> "Ready"
-                            else -> "Install"
-                        },
-                        dotColor = when {
-                            gateway.running -> ForgeGlass.Green
-                            gateway.phase == FreeLlmApiPhase.ERROR -> ForgeGlass.Red
-                            else -> ForgeGlass.Subtle
-                        },
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showUsageSheet = true
-                        },
-                    )
-                    SidebarStatusRow(
-                        label = "GitHub MCP",
-                        status = when {
-                            ghActive -> plugins.github.login?.let { "@$it" } ?: "Live"
-                            plugins.github.hasToken -> "Paused"
-                            else -> "Connect"
-                        },
-                        dotColor = if (ghActive) ForgeGlass.Green else ForgeGlass.Subtle,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showPluginsSheet = true
-                        },
-                    )
-                    SidebarStatusRow(
-                        label = "APK Builder",
-                        status = when {
-                            state.androidBuildRunning -> "Building"
-                            androidToolsReady -> "Ready"
-                            else -> "Setup"
-                        },
-                        dotColor = if (androidToolsReady) ForgeGlass.Green else ForgeGlass.Amber,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showBuildSheet = true
-                        },
-                    )
+                    SidebarRow("Account & Quota", quotaChipLabel) {
+                        scope.launch { drawerState.close() }
+                        showUsageSheet = true
+                    }
+                    SidebarRow("GitHub MCP", if (ghActive) plugins.github.login?.let { "@$it" } ?: "Live" else "Connect") {
+                        scope.launch { drawerState.close() }
+                        showPluginsSheet = true
+                    }
+                    SidebarRow("APK Builder", if (androidToolsReady) "Ready" else "Setup") {
+                        scope.launch { drawerState.close() }
+                        showBuildSheet = true
+                    }
+                    SidebarRow("FreeLLMAPI", if (gateway.running) "Live" else if (gateway.installed) "Ready" else "Install") {
+                        scope.launch { drawerState.close() }
+                        showUsageSheet = true
+                    }
 
                     HorizontalDivider(color = ForgeGlass.Hairline)
 
@@ -865,7 +839,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             primary = false,
                             modifier = Modifier.weight(1f),
                             height = 38.dp,
-                            leading = { Icon(Icons.Default.Terminal, null, tint = ForgeGlass.Ink, modifier = Modifier.size(14.dp)) },
+                            leading = { Icon(Icons.Default.Terminal, null, tint = Color.White, modifier = Modifier.size(14.dp)) },
                             onClick = {
                                 scope.launch { drawerState.close() }
                                 showShellSheet = true
@@ -876,7 +850,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             primary = false,
                             modifier = Modifier.weight(1f),
                             height = 38.dp,
-                            leading = { Icon(Icons.Default.Settings, null, tint = ForgeGlass.Ink, modifier = Modifier.size(14.dp)) },
+                            leading = { Icon(Icons.Default.Settings, null, tint = Color.White, modifier = Modifier.size(14.dp)) },
                             onClick = {
                                 scope.launch { drawerState.close() }
                                 showSystemSheet = true
@@ -895,121 +869,101 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                // Translucent Frosted Top Bar
+                // Minimal Pure B&W Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ForgeGlass.GlassLow)
-                        .border(
-                            0.8.dp,
-                            Brush.verticalGradient(listOf(ForgeGlass.RimTop, ForgeGlass.RimBottom)),
-                            RoundedCornerShape(16.dp),
-                        )
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { scope.launch { drawerState.open() } }, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.Default.Menu, "Menu", tint = ForgeGlass.Ink, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Menu, "Menu", tint = Color.White, modifier = Modifier.size(21.dp))
                     }
-                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                        Text(
-                            state.activeProject?.name ?: "Antigravity",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.2).sp,
-                            color = ForgeGlass.Ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val sub = buildList<String> {
-                            add(if (usingFreeLlm) "FreeLLM" else "Google")
-                            if (sessionTokensUsed > 0L) add(ForgeUsageMonitor.formatTokenCount(sessionTokensUsed))
-                            if (ghActive) add("GitHub")
-                        }.joinToString(" · ")
-                        Text(
-                            sub,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            color = if (agyUsageReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) ForgeGlass.Red else ForgeGlass.Green,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        state.activeProject?.name ?: "Antigravity",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                    )
 
-                    // Live Usage & One-Click Token Pill
+                    // Live Quota Pill
                     Box(
                         modifier = Modifier
                             .glassPress { showUsageSheet = true }
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x22FFFFFF))
-                            .border(
-                                0.7.dp,
-                                if (agyUsageReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) ForgeGlass.Red else ForgeGlass.RimTop,
-                                RoundedCornerShape(10.dp),
-                            )
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .clip(CircleShape)
+                            .background(if (agyReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) Color.White else ForgeGlass.GlassHigh)
+                            .border(0.7.dp, ForgeGlass.Hairline, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(
                                 Icons.Default.Bolt,
                                 null,
-                                tint = if (usingFreeLlm) ForgeGlass.Green else ForgeGlass.Ink,
+                                tint = if (agyReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) Color.Black else Color.White,
                                 modifier = Modifier.size(12.dp),
                             )
                             Text(
-                                if (usingFreeLlm) "Free" else "Usage",
+                                quotaChipLabel,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = ForgeGlass.Ink,
+                                color = if (agyReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) Color.Black else Color.White,
                             )
                         }
                     }
 
-                    if (isAndroidProject || state.androidBuildRunning) {
+                    if (webPreviewRoot != null) {
+                        Spacer(Modifier.width(5.dp))
+                        Box(
+                            modifier = Modifier
+                                .glassPress { showWebPreview = true }
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, "Preview", tint = Color.Black, modifier = Modifier.size(13.dp))
+                        }
+                    } else if (isAndroidProject || state.androidBuildRunning) {
                         Spacer(Modifier.width(5.dp))
                         Box(
                             modifier = Modifier
                                 .glassPress { showBuildSheet = true }
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (state.androidBuildRunning) Color(0x3334D399) else Color(0x22FFFFFF))
-                                .border(0.7.dp, if (state.androidBuildRunning) ForgeGlass.Green else ForgeGlass.RimTop, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .clip(CircleShape)
+                                .background(if (state.androidBuildRunning) Color.White else ForgeGlass.GlassHigh)
+                                .border(0.7.dp, ForgeGlass.Hairline, CircleShape)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (state.androidBuildRunning) {
-                                    CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.6.dp, color = ForgeGlass.Green)
-                                } else {
-                                    Icon(Icons.Default.Android, null, tint = ForgeGlass.Ink, modifier = Modifier.size(13.dp))
-                                }
-                                Text("APK", fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                            if (state.androidBuildRunning) {
+                                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp, color = Color.Black)
+                            } else {
+                                Text("APK", fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                             }
                         }
                     }
 
                     Spacer(Modifier.width(5.dp))
-                    // Model Selector Pill
                     Row(
                         modifier = Modifier
                             .glassPress { showModelSheet = true }
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x1EFFFFFF))
-                            .border(0.7.dp, ForgeGlass.RimTop, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .clip(CircleShape)
+                            .background(ForgeGlass.GlassHigh)
+                            .border(0.7.dp, ForgeGlass.Hairline, CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            activeModelLabel.take(10),
+                            activeModelLabel.take(9),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
-                            color = ForgeGlass.Ink,
+                            color = Color.White,
                             maxLines = 1,
                         )
-                        Icon(Icons.Default.KeyboardArrowDown, null, tint = ForgeGlass.Muted, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Default.KeyboardArrowDown, null, tint = ForgeGlass.Muted, modifier = Modifier.size(14.dp))
                     }
                 }
 
@@ -1018,155 +972,118 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (state.messages.isEmpty() && !state.isRunning) {
-                        item(key = "welcome", contentType = "welcome") {
+                        item {
                             Column(
                                 modifier = Modifier
                                     .fillParentMaxWidth()
-                                    .padding(top = 42.dp),
+                                    .padding(top = 72.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) {
-                                AntigravityLogoMark(size = 54.dp)
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        "Antigravity Studio",
-                                        fontSize = 25.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = (-0.6).sp,
-                                        color = ForgeGlass.Ink,
-                                    )
-                                    Text(
-                                        when {
-                                            usingFreeLlm -> "Running on FreeLLMAPI tokens · tap pill to switch back"
-                                            agySignedIn -> "Google account connected · one-click FreeLLM backup ready"
-                                            else -> "Sign in with Google or switch to FreeLLM tokens"
-                                        },
-                                        fontSize = 12.5.sp,
-                                        color = ForgeGlass.Muted,
-                                    )
-                                }
-
-                                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
-                                        StarterGlassCard(
-                                            title = if (usingFreeLlm) "Switch to Google" else "Use FreeLLM Tokens",
-                                            subtitle = if (usingFreeLlm) "Antigravity OAuth" else "One-click switch",
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            if (usingFreeLlm) switchToGoogleMode()
-                                            else switchToFreeLlmMode(null)
-                                        }
-                                        StarterGlassCard(
-                                            title = "GitHub MCP",
-                                            subtitle = if (ghActive) "Direct remote edit" else "Connect plugin",
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            if (ghActive) sendNow("Use the GitHub MCP tools to list my repositories and latest open PRs.")
-                                            else showPluginsSheet = true
-                                        }
+                                AntigravityLogoMark(size = 56.dp)
+                                Text(
+                                    "Antigravity",
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.7).sp,
+                                    color = Color.White,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GlassChip(if (usingFreeLlm) "Google" else "FreeLLM", false) {
+                                        if (usingFreeLlm) switchToGoogleMode() else switchToFreeLlmMode(null)
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
-                                        StarterGlassCard(
-                                            title = "New Android app",
-                                            subtitle = "Compose · 1-tap APK",
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            newSessionTemplate = AndroidTemplate.COMPOSE
-                                            showNewSessionDialog = true
-                                        }
-                                        StarterGlassCard(
-                                            title = "Build / Install APK",
-                                            subtitle = if (androidToolsReady) "Native Gradle" else "Install SDK tools",
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            showBuildSheet = true
-                                        }
+                                    GlassChip("New App", false) {
+                                        newSessionTemplate = AndroidTemplate.COMPOSE
+                                        showNewSessionDialog = true
                                     }
+                                    GlassChip("GitHub", ghActive) { showPluginsSheet = true }
                                 }
                             }
                         }
                     }
 
-                    items(
-                        items = state.messages,
-                        key = { it.id },
-                        contentType = { if (it.fromUser) "user" else "assistant" },
-                    ) { msg ->
-                        DesktopMessageRow(msg)
+                    items(state.messages, key = { it.id }) { msg ->
+                        MinimalMessageRow(msg)
                     }
 
                     if (state.isRunning) {
-                        item(key = "live-thinking", contentType = "status") {
-                            val latest = state.liveProcess.lastOrNull()
-                            GlassPanel(
-                                cornerRadius = 14.dp,
-                                contentPadding = 12.dp,
-                                onClick = { showActivityTrace = !showActivityTrace },
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp, color = ForgeGlass.Ink)
+                        item {
+                            MinimalActivityCard(state.liveProcess)
+                        }
+                    }
+                }
+
+                // Automatic Environment Setup Banner (triggers when prompt needs Android SDK / Python)
+                AnimatedVisibility(visible = pendingEnvPrompt != null) {
+                    val pending = pendingEnvPrompt
+                    if (pending != null) {
+                        GlassPanel(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            cornerRadius = 18.dp,
+                            elevated = true,
+                            accentRim = Color.White,
+                            contentPadding = 12.dp,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        latest?.let { "${it.title} · ${it.detail.take(44)}" } ?: "Thinking…",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        color = ForgeGlass.Muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
+                                        if (pending.failedMessage != null) "${pending.label} failed" else "Installing ${pending.label}",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
                                     )
-                                    if (state.liveProcess.isNotEmpty()) {
-                                        Icon(
-                                            if (showActivityTrace) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                            null,
-                                            tint = ForgeGlass.Muted,
-                                            modifier = Modifier.size(16.dp),
+                                    if (pending.failedMessage != null) {
+                                        Text(pending.failedMessage, fontSize = 11.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { state.devStackProgress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                            color = Color.White,
+                                            trackColor = Color(0xFF2C2C2E),
                                         )
                                     }
                                 }
-                                AnimatedVisibility(visible = showActivityTrace && state.liveProcess.isNotEmpty()) {
-                                    Column(
-                                        modifier = Modifier
-                                            .padding(start = 6.dp, top = 8.dp)
-                                            .border(width = 0.8.dp, color = ForgeGlass.Hairline)
-                                            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        state.liveProcess.takeLast(8).forEach { act ->
-                                            Text(
-                                                "${act.title}: ${act.detail.take(100)}",
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.5.sp,
-                                                color = ForgeGlass.Muted,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                if (pending.failedMessage != null) {
+                                    GlassChip("Send", false) {
+                                        val txt = pending.prompt
+                                        pendingEnvPrompt = null
+                                        viewModel.sendPrompt(txt)
                                     }
+                                    GlassChip("Retry", true) {
+                                        pendingEnvPrompt = pending.copy(failedMessage = null)
+                                        sawEnvInstalling = false
+                                        viewModel.installDevStack(pending.stack)
+                                    }
+                                } else {
+                                    Text(
+                                        "${(state.devStackProgress * 100f).toInt()}%",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // Instant One-Tap Quota Failover Banner
+                // Instant Quota Failover Banner
                 AnimatedVisibility(visible = quotaBannerVisible && !usingFreeLlm) {
                     GlassPanel(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        cornerRadius = 14.dp,
+                        cornerRadius = 18.dp,
                         elevated = true,
-                        accentRim = ForgeGlass.Amber,
-                        contentPadding = 11.dp,
+                        accentRim = Color.White,
+                        contentPadding = 12.dp,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Google quota reached", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
-                                Text("Keep coding instantly with FreeLLMAPI tokens.", fontSize = 11.sp, color = ForgeGlass.Muted)
-                            }
+                            Text("Google limit reached", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
                             GlassActionPill(
-                                label = if (switchingTokenMode) "…" else "Switch",
+                                label = if (switchingTokenMode) "…" else "Use FreeLLM",
                                 primary = true,
                                 height = 34.dp,
                                 enabled = !switchingTokenMode,
@@ -1182,76 +1099,55 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ForgeGlass.GlassMid)
-                            .border(0.8.dp, ForgeGlass.RimTop, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .clip(CircleShape)
+                            .background(ForgeGlass.GlassHigh)
+                            .border(0.7.dp, ForgeGlass.Hairline, CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("${state.changes.size} local edits", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = ForgeGlass.Ink)
+                        Text("${state.changes.size} edited", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White)
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("Files", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink, modifier = Modifier.clickable { showFilesSheet = true })
-                            Text("Undo", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Muted, modifier = Modifier.clickable { viewModel.undoLastChanges() })
-                            Text("Keep", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink, modifier = Modifier.clickable { viewModel.keepLastChanges() })
+                            Text("Files", fontSize = 12.sp, color = Color.White, modifier = Modifier.clickable { showFilesSheet = true })
+                            Text("Undo", fontSize = 12.sp, color = ForgeGlass.Muted, modifier = Modifier.clickable { viewModel.undoLastChanges() })
+                            Text("Keep", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.clickable { viewModel.keepLastChanges() })
                         }
                     }
                 }
 
-                // Floating Frosted Glass Composer with One-Click Google ⇄ FreeLLM Toggle
+                // Minimal Pure B&W Composer
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.verticalGradient(listOf(Color(0xB8212635), Color(0x9E141822))))
-                        .border(
-                            0.9.dp,
-                            Brush.verticalGradient(listOf(ForgeGlass.RimTop, ForgeGlass.RimBottom)),
-                            RoundedCornerShape(22.dp),
-                        )
-                        .padding(start = 15.dp, end = 10.dp, top = 11.dp, bottom = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(ForgeGlass.GlassHigh)
+                        .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(26.dp))
+                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     BasicTextField(
                         value = input,
                         onValueChange = { input = it },
-                        textStyle = TextStyle(color = ForgeGlass.Ink, fontSize = 15.sp, lineHeight = 21.sp),
-                        cursorBrush = SolidColor(ForgeGlass.Pearl),
-                        maxLines = 5,
+                        textStyle = TextStyle(color = Color.White, fontSize = 15.5.sp, lineHeight = 21.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        maxLines = 6,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
                         decorationBox = { inner ->
                             if (input.isEmpty()) {
-                                Text(
-                                    when {
-                                        ghActive -> "Ask Antigravity or edit owner/repo via GitHub MCP…"
-                                        isAndroidProject -> "Ask Antigravity to edit this Android app…"
-                                        else -> "Ask Antigravity…"
-                                    },
-                                    fontSize = 15.sp,
-                                    color = ForgeGlass.Subtle,
-                                )
+                                Text("Build anything…", fontSize = 15.5.sp, color = ForgeGlass.Subtle)
                             }
                             inner()
                         },
                     )
 
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        // One-click Token Switch pill right inside the composer
                         GlassChip(
                             label = if (switchingTokenMode) "…" else if (usingFreeLlm) "FreeLLM" else "Google",
                             selected = usingFreeLlm,
-                            dotColor = if (usingFreeLlm) ForgeGlass.Green else if (agySignedIn) ForgeGlass.Green else ForgeGlass.Amber,
                         ) {
-                            if (usingFreeLlm) switchToGoogleMode()
-                            else switchToFreeLlmMode(null)
+                            if (usingFreeLlm) switchToGoogleMode() else switchToFreeLlmMode(null)
                         }
-                        Spacer(Modifier.width(6.dp))
-                        GlassChip(
-                            label = "GitHub",
-                            selected = false,
-                            dotColor = if (ghActive) ForgeGlass.Green else ForgeGlass.Subtle,
-                        ) { showPluginsSheet = true }
                         Spacer(Modifier.width(6.dp))
                         if (!usingFreeLlm) {
                             val nextEffort = when (state.antigravityEffort) {
@@ -1259,7 +1155,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                                 "medium" -> "high"
                                 else -> "low"
                             }
-                            GlassChip(label = state.antigravityEffort.ifBlank { "med" }, selected = false) {
+                            GlassChip(state.antigravityEffort.ifBlank { "med" }, false) {
                                 viewModel.setAntigravityEffort(nextEffort)
                             }
                             Spacer(Modifier.width(4.dp))
@@ -1275,26 +1171,20 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         Spacer(Modifier.weight(1f))
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .glassPress(enabled = state.isRunning || input.isNotBlank()) {
                                     if (state.isRunning) viewModel.stopTask()
                                     else sendNow(input)
                                 }
                                 .clip(CircleShape)
-                                .background(
-                                    if (state.isRunning || input.isNotBlank()) {
-                                        Brush.verticalGradient(listOf(ForgeGlass.Pearl, ForgeGlass.PearlBottom))
-                                    } else {
-                                        Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x18FFFFFF)))
-                                    },
-                                ),
+                                .background(if (state.isRunning || input.isNotBlank()) Color.White else Color(0xFF2C2C2E)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 if (state.isRunning) Icons.Default.Stop else Icons.Default.ArrowUpward,
                                 contentDescription = if (state.isRunning) "Stop" else "Send",
-                                tint = if (state.isRunning || input.isNotBlank()) ForgeGlass.PearlInk else ForgeGlass.Muted,
-                                modifier = Modifier.size(17.dp),
+                                tint = if (state.isRunning || input.isNotBlank()) Color.Black else ForgeGlass.Subtle,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -1303,20 +1193,20 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
             AnimatedVisibility(
                 visible = !toastText.isNullOrBlank(),
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 66.dp, start = 20.dp, end = 20.dp),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp, start = 20.dp, end = 20.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(ForgeGlass.Pearl, ForgeGlass.PearlBottom)))
+                        .background(Color.White)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
                         toastText.orEmpty(),
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ForgeGlass.PearlInk,
-                        maxLines = 2,
+                        color = Color.Black,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1326,72 +1216,94 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun DesktopMessageRow(msg: ChatMessage) {
-    val text = msg.text.ifBlank {
-        if (msg.workItems.isNotEmpty()) "${msg.workItems.size} tool steps completed" else ""
-    }
+private fun MinimalMessageRow(msg: ChatMessage) {
+    val text = msg.text.trim()
     if (text.isEmpty()) return
-
     if (msg.fromUser) {
-        GlassPanel(cornerRadius = 16.dp, elevated = true, contentPadding = 13.dp) {
-            SelectionContainer {
-                Text(text = text, fontSize = 14.5.sp, lineHeight = 20.5.sp, color = ForgeGlass.Ink)
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.86f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.White)
+                    .padding(horizontal = 15.dp, vertical = 11.dp),
+            ) {
+                SelectionContainer {
+                    Text(text = text, fontSize = 14.5.sp, lineHeight = 20.sp, color = Color.Black)
+                }
             }
         }
     } else {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (msg.workItems.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Extension, null, tint = ForgeGlass.Subtle, modifier = Modifier.size(12.dp))
-                    Text("${msg.workItems.size} steps", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = ForgeGlass.Subtle)
+        SelectionContainer {
+            Text(
+                text = text,
+                fontSize = 14.5.sp,
+                lineHeight = 21.5.sp,
+                color = Color(0xFFF2F2F7),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MinimalActivityCard(items: List<ActivityItem>) {
+    var expanded by remember { mutableStateOf(false) }
+    val latest = items.lastOrNull()
+    GlassPanel(
+        elevated = false,
+        cornerRadius = 16.dp,
+        contentPadding = 12.dp,
+        onClick = { expanded = !expanded },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = Color.White)
+            Text(
+                latest?.let { "${it.title} · ${it.detail.take(44)}" } ?: "Thinking…",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                null,
+                tint = ForgeGlass.Muted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded && items.isNotEmpty()) {
+            Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                items.takeLast(6).forEach { act ->
+                    Text(
+                        "${act.title}: ${act.detail.take(70)}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = ForgeGlass.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-            }
-            SelectionContainer {
-                MarkdownText(markdown = text, modifier = Modifier.fillMaxWidth(), color = ForgeGlass.Ink)
             }
         }
     }
 }
 
 @Composable
-private fun StarterGlassCard(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    GlassPanel(
-        modifier = modifier,
-        cornerRadius = 15.dp,
-        elevated = false,
-        contentPadding = 13.dp,
-        onClick = onClick,
-    ) {
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(2.dp))
-        Text(subtitle, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = ForgeGlass.Muted, maxLines = 1)
-    }
-}
-
-@Composable
-private fun SidebarStatusRow(
-    label: String,
-    status: String,
-    dotColor: Color,
-    onClick: () -> Unit,
-) {
+private fun SidebarRow(label: String, status: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPress(pressedScale = 0.98f, onClick = onClick)
             .clip(RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-        Spacer(Modifier.width(10.dp))
-        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink, modifier = Modifier.weight(1f))
-        Text(status, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = ForgeGlass.Muted, maxLines = 1)
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.White)
+        Text(status, fontSize = 11.5.sp, color = ForgeGlass.Muted)
     }
 }
 
@@ -1411,7 +1323,7 @@ private fun ForgeSystemSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ForgeGlass.SheetBg,
-        contentColor = ForgeGlass.Ink,
+        contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
@@ -1419,42 +1331,55 @@ private fun ForgeSystemSheet(
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("System & Toolchains", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                Text("System", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Close, "Close", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp))
                 }
             }
 
-            Text("Development Stacks", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Muted)
             ForgeDevStacksPanel(
                 state = state,
                 onInstall = { stack -> viewModel.installDevStack(stack) },
                 onRemove = { stack -> viewModel.removeDevStack(stack) },
             )
 
-            Text("Runtime & Device", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Muted)
             GlassPanel(elevated = true, contentPadding = 0.dp) {
-                SystemInfoRow("Linux Core", if (coreReady) "Ready" else "Missing") {}
+                SysRow("Linux Core", if (coreReady) "Ready" else "Missing") {}
                 HorizontalDivider(color = ForgeGlass.Hairline)
-                SystemInfoRow("Antigravity CLI", if (agyReady) "v${agyVersion.ifBlank { "1.5.20" }}" else "Not installed") {}
+                SysRow("Antigravity CLI", if (agyReady) "v${agyVersion.ifBlank { "1.5.20" }}" else "Missing") {}
                 HorizontalDivider(color = ForgeGlass.Hairline)
-                SystemInfoRow("Free Storage", ForgeWorkspaceIntel.formatBytes(freeBytes)) {}
+                SysRow("Storage", "${ForgeWorkspaceIntel.formatBytes(freeBytes)} free") {}
                 HorizontalDivider(color = ForgeGlass.Hairline)
-                SystemInfoRow("Android 15 Dev Options", "Open") {
+                SysRow("Developer Options", "Open") {
                     runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
                         .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
                 }
                 HorizontalDivider(color = ForgeGlass.Hairline)
-                SystemInfoRow("App Update", "v${BuildConfig.VERSION_NAME}") {
+                SysRow("Version", "v${BuildConfig.VERSION_NAME}") {
                     viewModel.checkForAppUpdate(force = true)
                 }
             }
             Spacer(Modifier.height(14.dp))
         }
+    }
+}
+
+@Composable
+private fun SysRow(label: String, value: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = Color.White)
+        Text(value, fontSize = 13.sp, color = ForgeGlass.Muted)
     }
 }
 
@@ -1478,28 +1403,30 @@ private fun ForgeModelSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = ForgeGlass.SheetBg,
-        contentColor = ForgeGlass.Ink,
+        contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Models & Tokens", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                Text("Models", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text(
                     if (syncing) "Syncing…" else "Refresh",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    color = ForgeGlass.Ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
                     modifier = Modifier.clickable(enabled = !syncing, onClick = onSync),
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                GlassChip("Google Account", !usingFreeLlm, Modifier.weight(1f)) {
+                GlassChip("Google", !usingFreeLlm, Modifier.weight(1f)) {
                     if (usingFreeLlm && !switchingMode) onSwitchToGoogle()
                 }
-                GlassChip("FreeLLM Tokens", usingFreeLlm, Modifier.weight(1f)) {
+                GlassChip("FreeLLM", usingFreeLlm, Modifier.weight(1f)) {
                     if (!usingFreeLlm && !switchingMode) onSwitchToFreeLlm()
                 }
             }
@@ -1513,8 +1440,7 @@ private fun ForgeModelSheet(
                 }
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(agyModels, key = { it }) { id ->
-                        val selected = state.antigravityModel == id
-                        ModelOptionRow(id, selected) { onPickAgyModel(id) }
+                        ModelRow(id, state.antigravityModel == id) { onPickAgyModel(id) }
                     }
                 }
             } else {
@@ -1526,31 +1452,30 @@ private fun ForgeModelSheet(
                 }
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(list, key = { it }) { id ->
-                        val selected = state.provider.model == id
-                        ModelOptionRow(id, selected) { onPickFreeModel(id) }
+                        ModelRow(id, state.provider.model == id) { onPickFreeModel(id) }
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
         }
     }
 }
 
 @Composable
-private fun ModelOptionRow(id: String, selected: Boolean, onClick: () -> Unit) {
+private fun ModelRow(id: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .glassPress(pressedScale = 0.98f, onClick = onClick)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) ForgeGlass.Pearl else ForgeGlass.GlassMid)
-            .border(0.8.dp, if (selected) Color.White else ForgeGlass.Hairline, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Color.White else ForgeGlass.GlassHigh)
+            .border(0.7.dp, if (selected) Color.White else ForgeGlass.Hairline, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(id, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = if (selected) ForgeGlass.PearlInk else ForgeGlass.Ink)
-        if (selected) Icon(Icons.Default.Check, null, tint = ForgeGlass.PearlInk, modifier = Modifier.size(16.dp))
+        Text(id, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = if (selected) Color.Black else Color.White)
+        if (selected) Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -1567,21 +1492,20 @@ private fun ForgeShellSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ForgeGlass.SheetBg,
-        contentColor = ForgeGlass.Ink,
+        contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 420.dp, max = 620.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(480.dp)
+                .padding(horizontal = 18.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Shell", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink, modifier = Modifier.weight(1f))
-                IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Delete, "Clear", tint = ForgeGlass.Muted, modifier = Modifier.size(17.dp)) }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, "Close", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp)) }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(listOf("agy --version", "node -v", "ls -la", "df -h")) { quick ->
-                    GlassChip(quick, selected = false) { onRun(quick) }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Shell", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                IconButton(onClick = onClear, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Delete, "Clear", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp))
                 }
             }
             val scroll = rememberScrollState()
@@ -1590,13 +1514,16 @@ private fun ForgeShellSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xCC06070A))
-                    .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(14.dp)),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black)
+                    .border(0.7.dp, ForgeGlass.Hairline, RoundedCornerShape(16.dp)),
             ) {
                 SelectionContainer {
                     Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scroll)
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (lines.isEmpty()) {
@@ -1604,8 +1531,10 @@ private fun ForgeShellSheet(
                         } else {
                             lines.forEach { entry ->
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("$ ${entry.cmd}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
-                                    if (entry.out.isNotBlank()) Text(entry.out, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = ForgeGlass.Muted)
+                                    Text("$ ${entry.cmd}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    if (entry.out.isNotBlank()) {
+                                        Text(entry.out, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = Color(0xFFD1D1D6))
+                                    }
                                 }
                             }
                         }
@@ -1615,90 +1544,65 @@ private fun ForgeShellSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xCC0A0B0F))
-                    .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(14.dp))
-                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    .clip(CircleShape)
+                    .background(ForgeGlass.GlassHigh)
+                    .border(0.7.dp, ForgeGlass.Hairline, CircleShape)
+                    .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
                     value = cmd,
                     onValueChange = { cmd = it },
-                    textStyle = TextStyle(color = ForgeGlass.Ink, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                    cursorBrush = SolidColor(ForgeGlass.Pearl),
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        val t = cmd.trim()
-                        if (t.isNotEmpty()) {
-                            cmd = ""
-                            onRun(t)
-                        }
-                    }),
-                    modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                    textStyle = TextStyle(color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 13.5.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                     decorationBox = { inner ->
-                        if (cmd.isEmpty()) Text("Command…", fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = ForgeGlass.Subtle)
+                        if (cmd.isEmpty()) Text("Command", fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = ForgeGlass.Subtle)
                         inner()
                     },
                 )
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (cmd.isNotBlank()) ForgeGlass.Pearl else Color(0x28FFFFFF))
-                        .clickable(enabled = cmd.isNotBlank()) {
+                        .size(36.dp)
+                        .glassPress(enabled = cmd.isNotBlank()) {
                             val t = cmd.trim()
                             if (t.isNotEmpty()) {
                                 cmd = ""
                                 onRun(t)
                             }
-                        },
+                        }
+                        .clip(CircleShape)
+                        .background(if (cmd.isNotBlank()) Color.White else Color(0xFF2C2C2E)),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Default.ArrowUpward, "Run", tint = if (cmd.isNotBlank()) ForgeGlass.PearlInk else ForgeGlass.Muted, modifier = Modifier.size(16.dp)) }
+                ) {
+                    Icon(Icons.Default.ArrowUpward, "Run", tint = if (cmd.isNotBlank()) Color.Black else ForgeGlass.Subtle, modifier = Modifier.size(17.dp))
+                }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
-@Composable
-private fun SystemInfoRow(title: String, value: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassPress(pressedScale = 0.99f, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
-        Text(value, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = ForgeGlass.Muted)
-    }
-}
-
-private fun runGuestShellCommand(context: android.content.Context, command: String): ShellTermLine {
-    return runCatching {
-        val installer = RuntimeInstaller(context)
-        val runtime = installer.installedRuntime()
-        val workspace = File(context.filesDir, "workspaces/terminal").apply { mkdirs() }
-        val log = File(context.cacheDir, "forge-shell-${System.nanoTime()}.log")
-        val process = installer.process(
-            runtime.proot,
-            runtime.rootfs,
-            workspace,
-            mapOf("AGY_CLI_DISABLE_AUTO_UPDATE" to "true"),
-            listOf("/usr/bin/env", "bash", "-lc", command),
-            guestWorkspacePath = "/workspace/terminal",
-            emulateHardLinks = false,
-            outputFile = log,
-        )
-        runCatching { process.outputStream.close() }
-        val exit = process.waitFor()
-        val out = (process as? NativeSpawnProcess)?.outputFile?.takeIf(File::isFile)?.readText(Charsets.UTF_8)
-            ?.trim()?.takeLast(6_000).orEmpty()
-        log.delete()
-        ShellTermLine(command, out, exit)
-    }.getOrElse { err ->
-        ShellTermLine(command, err.message ?: "Error", 1)
-    }
-}
+private fun runGuestShell(context: android.content.Context, command: String): ShellTermLine = runCatching {
+    val installer = RuntimeInstaller(context)
+    val runtime = installer.installedRuntime()
+    val workspace = File(context.filesDir, "workspaces/terminal").apply { mkdirs() }
+    val log = File(context.cacheDir, "forge-shell-${System.nanoTime()}.log")
+    val process = installer.process(
+        runtime.proot,
+        runtime.rootfs,
+        workspace,
+        mapOf("AGY_CLI_DISABLE_AUTO_UPDATE" to "true"),
+        listOf("/usr/bin/env", "bash", "-lc", command),
+        guestWorkspacePath = "/workspace/terminal",
+        emulateHardLinks = false,
+        outputFile = log,
+    )
+    runCatching { process.outputStream.close() }
+    val exit = process.waitFor()
+    val out = (process as? NativeSpawnProcess)?.outputFile?.takeIf(File::isFile)?.readText(Charsets.UTF_8)
+        ?.trim()?.takeLast(6_000).orEmpty()
+    log.delete()
+    ShellTermLine(command, out, exit)
+}.getOrElse { err -> ShellTermLine(command, err.message ?: "Error", 1) }

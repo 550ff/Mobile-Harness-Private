@@ -69,10 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Direct Remote MCP Plugins Hub for Antigravity (glassmorphism sheet).
- * Syncs automatically to BOTH Google Antigravity and FreeLLMAPI modes — zero local cloning.
- */
+/** Pure OLED black & white remote MCP Plugins Hub (synced to Google + FreeLLM modes). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ForgePluginsSheet(
@@ -105,7 +102,7 @@ internal fun ForgePluginsSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ForgeGlass.SheetBg,
-        contentColor = ForgeGlass.Ink,
+        contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
@@ -113,7 +110,7 @@ internal fun ForgePluginsSheet(
                 .fillMaxWidth()
                 .heightIn(max = 650.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -122,53 +119,48 @@ internal fun ForgePluginsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column {
-                    Text("Plugins & MCP", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
-                    Text("Direct remote GitHub tools — no local cloning", fontSize = 12.sp, color = ForgeGlass.Muted)
+                    Text("Plugins", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Remote GitHub & MCP", fontSize = 12.5.sp, color = ForgeGlass.Muted)
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Close, "Close", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp))
                 }
             }
 
-            // Built-in GitHub MCP Plugin Card
-            GlassPanel(
-                elevated = true,
-                accentRim = if (snap.github.enabled) ForgeGlass.Green else null,
-                contentPadding = 14.dp,
-            ) {
+            GlassPanel(elevated = true, cornerRadius = 22.dp, contentPadding = 15.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(Color(0x99202636))
-                                .border(0.8.dp, ForgeGlass.RimTop, RoundedCornerShape(11.dp)),
+                                .background(Color.Black)
+                                .border(0.7.dp, ForgeGlass.Hairline, RoundedCornerShape(11.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Default.Extension, null, tint = ForgeGlass.Ink, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Default.Extension, null, tint = Color.White, modifier = Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("GitHub MCP", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                                Text("GitHub MCP", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (snap.github.enabled) ForgeGlass.Green else ForgeGlass.Subtle),
+                                        .background(if (snap.github.enabled) Color.White else ForgeGlass.Subtle),
                                 )
                             }
                             val sub = when {
                                 snap.github.enabled -> buildString {
                                     append(snap.github.login?.let { "@$it" } ?: "Connected")
                                     if (snap.github.lastToolCount > 0) append(" · ${snap.github.lastToolCount} tools")
-                                    if (snap.github.readonly) append(" · read-only")
+                                    if (snap.github.readonly) append(" · RO")
                                 }
-                                snap.github.hasToken -> "Paused · token saved"
+                                snap.github.hasToken -> "Paused"
                                 else -> "api.githubcopilot.com/mcp/"
                             }
-                            Text(sub, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(sub, fontSize = 11.5.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Switch(
                             checked = snap.github.enabled,
@@ -190,16 +182,16 @@ internal fun ForgePluginsSheet(
                                         }
                                         res.onSuccess {
                                             patInput = ""
-                                            onToast(if (checked) "GitHub MCP enabled" else "GitHub MCP paused")
+                                            onToast(if (checked) "GitHub enabled" else "GitHub paused")
                                         }.onFailure { onToast(it.message?.take(60) ?: "Failed") }
                                     }
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = ForgeGlass.PearlInk,
-                                checkedTrackColor = ForgeGlass.Pearl,
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = Color.White,
                                 uncheckedThumbColor = ForgeGlass.Muted,
-                                uncheckedTrackColor = Color(0x660A0B0F),
+                                uncheckedTrackColor = Color(0xFF2C2C2E),
                             ),
                         )
                     }
@@ -216,15 +208,19 @@ internal fun ForgePluginsSheet(
                             )
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                     )
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         GlassChip("Read + Write", !readonly, Modifier.weight(1f)) { readonly = false }
                         GlassChip("Read-Only", readonly, Modifier.weight(1f)) { readonly = true }
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(CircleShape)
                                 .clickable {
                                     runCatching {
                                         context.startActivity(
@@ -235,11 +231,11 @@ internal fun ForgePluginsSheet(
                                         )
                                     }
                                 }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("Token", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
+                            Text("Token", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White)
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = ForgeGlass.Muted, modifier = Modifier.size(12.dp))
                         }
                     }
@@ -259,8 +255,8 @@ internal fun ForgePluginsSheet(
                     if (testingGh) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().height(2.dp).clip(CircleShape),
-                            color = ForgeGlass.Pearl,
-                            trackColor = Color(0xFF222634),
+                            color = Color.White,
+                            trackColor = Color(0xFF2C2C2E),
                         )
                     }
 
@@ -268,11 +264,11 @@ internal fun ForgePluginsSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x9906070A))
-                                .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black)
+                                .border(0.7.dp, ForgeGlass.Hairline, RoundedCornerShape(12.dp))
                                 .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 if (result.ok) {
@@ -282,24 +278,14 @@ internal fun ForgePluginsSheet(
                                 },
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.5.sp,
-                                color = if (result.ok) ForgeGlass.Green else ForgeGlass.Red,
+                                color = if (result.ok) Color.White else ForgeGlass.Muted,
                             )
-                            if (result.tools.isNotEmpty()) {
-                                val extra = if (result.tools.size > 14) " +${result.tools.size - 14} more" else ""
-                                Text(
-                                    result.tools.take(14).joinToString(", ") + extra,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = ForgeGlass.Muted,
-                                    lineHeight = 14.sp,
-                                )
-                            }
                         }
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassActionPill(
-                            label = if (testingGh) "Testing…" else "Connect & Test",
+                            label = if (testingGh) "Testing…" else "Connect",
                             primary = true,
                             modifier = Modifier.weight(1f),
                             enabled = !testingGh,
@@ -330,7 +316,7 @@ internal fun ForgePluginsSheet(
                                         )
                                     }
                                     patInput = ""
-                                    onToast("GitHub MCP live (${probe.tools.size} tools)")
+                                    onToast("GitHub connected")
                                 }
                                 testingGh = false
                             }
@@ -341,7 +327,7 @@ internal fun ForgePluginsSheet(
                                     withContext(Dispatchers.IO) { ForgeMcpPluginManager.disconnectGitHub(context) }
                                     ghProbe = null
                                     patInput = ""
-                                    onToast("GitHub disconnected")
+                                    onToast("GitHub removed")
                                 }
                             }
                         }
@@ -349,16 +335,15 @@ internal fun ForgePluginsSheet(
                 }
             }
 
-            // Custom Remote HTTP MCP Servers
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Custom MCP Servers", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Muted)
+                Text("Custom MCP", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Muted)
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(CircleShape)
                         .clickable {
                             showAddCustom = !showAddCustom
                             customError = null
@@ -367,21 +352,21 @@ internal fun ForgePluginsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Default.Add, null, tint = ForgeGlass.Ink, modifier = Modifier.size(15.dp))
-                    Text("Add HTTP", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
+                    Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Text("Add", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color.White)
                 }
             }
 
             AnimatedVisibility(visible = showAddCustom) {
-                GlassPanel(elevated = true, contentPadding = 12.dp) {
+                GlassPanel(elevated = true, contentPadding = 14.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = customName,
                             onValueChange = { customName = it },
                             singleLine = true,
-                            placeholder = { Text("Server id (e.g. context7, linear)") },
+                            placeholder = { Text("Server id") },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                         )
                         OutlinedTextField(
                             value = customUrl,
@@ -389,7 +374,7 @@ internal fun ForgePluginsSheet(
                             singleLine = true,
                             placeholder = { Text("https://example.com/mcp") },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                         )
                         OutlinedTextField(
                             value = customToken,
@@ -398,14 +383,14 @@ internal fun ForgePluginsSheet(
                             visualTransformation = PasswordVisualTransformation(),
                             placeholder = { Text("Bearer token (optional)") },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                         )
-                        customError?.let { Text(it, fontSize = 11.5.sp, color = ForgeGlass.Red) }
+                        customError?.let { Text(it, fontSize = 11.5.sp, color = Color.White) }
                         GlassActionPill(
-                            label = "Save Plugin",
+                            label = "Save",
                             primary = true,
                             modifier = Modifier.fillMaxWidth(),
-                            height = 40.dp,
+                            height = 42.dp,
                         ) {
                             customError = null
                             scope.launch {
@@ -424,7 +409,7 @@ internal fun ForgePluginsSheet(
                                     customUrl = ""
                                     customToken = ""
                                     showAddCustom = false
-                                    onToast("MCP server added")
+                                    onToast("Saved")
                                 }.onFailure { err ->
                                     customError = err.message ?: "Invalid server"
                                 }
@@ -434,76 +419,60 @@ internal fun ForgePluginsSheet(
                 }
             }
 
-            if (snap.customServers.isEmpty()) {
-                Text(
-                    "Connect remote HTTP MCP endpoints (Context7, Linear, Supabase, etc.) directly — synced across both Google and FreeLLM modes.",
-                    fontSize = 12.sp,
-                    color = ForgeGlass.Muted,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
-            } else {
-                snap.customServers.forEach { srv ->
-                    val probe = customProbes[srv.name]
-                    val isTesting = testingCustom == srv.name
-                    GlassPanel(elevated = false, contentPadding = 12.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Link, null, tint = ForgeGlass.Muted, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(srv.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
-                                    Text(srv.url, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (!isTesting) {
-                                            testingCustom = srv.name
-                                            scope.launch {
-                                                val res = ForgeMcpPluginManager.testCustomServer(srv)
-                                                customProbes = customProbes + (srv.name to res)
-                                                testingCustom = null
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    if (isTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = ForgeGlass.Ink)
-                                    else Icon(Icons.Default.Check, "Test", tint = ForgeGlass.Ink, modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = {
+            snap.customServers.forEach { srv ->
+                val probe = customProbes[srv.name]
+                val isTesting = testingCustom == srv.name
+                GlassPanel(elevated = false, contentPadding = 12.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Link, null, tint = ForgeGlass.Muted, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(srv.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                Text(srv.url, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (!isTesting) {
+                                        testingCustom = srv.name
                                         scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                ForgeMcpPluginManager.removeCustomServer(context, srv.name)
-                                            }
+                                            val res = ForgeMcpPluginManager.testCustomServer(srv)
+                                            customProbes = customProbes + (srv.name to res)
+                                            testingCustom = null
                                         }
-                                    },
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Icon(Icons.Default.Delete, "Remove", tint = ForgeGlass.Muted, modifier = Modifier.size(15.dp))
-                                }
+                                    }
+                                },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                if (isTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = Color.White)
+                                else Icon(Icons.Default.Check, "Test", tint = Color.White, modifier = Modifier.size(16.dp))
                             }
-                            probe?.let {
-                                Text(
-                                    if (it.ok) "${it.tools.size} tools · ${it.latencyMs}ms" else (it.error ?: "Failed"),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (it.ok) ForgeGlass.Green else ForgeGlass.Red,
-                                )
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            ForgeMcpPluginManager.removeCustomServer(context, srv.name)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(Icons.Default.Delete, "Remove", tint = ForgeGlass.Muted, modifier = Modifier.size(15.dp))
                             }
+                        }
+                        probe?.let {
+                            Text(
+                                if (it.ok) "${it.tools.size} tools · ${it.latencyMs}ms" else (it.error ?: "Failed"),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (it.ok) Color.White else ForgeGlass.Muted,
+                            )
                         }
                     }
                 }
             }
 
-            HorizontalDivider(color = ForgeGlass.Hairline)
-            Text(
-                "Synced across Antigravity (${if (snap.syncedAgy) "Google ok" else "pending"} · ${if (snap.syncedClaude) "FreeLLM ok" else "pending"}).",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = ForgeGlass.Muted,
-            )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

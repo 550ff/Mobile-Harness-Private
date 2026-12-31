@@ -32,14 +32,11 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Launch
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,11 +72,7 @@ import com.jarves.mh.runtime.AndroidBuildPhase
 import com.jarves.mh.runtime.AndroidBuildStage
 import com.jarves.mh.runtime.ForgeWorkspaceIntel
 
-/**
- * One-tap glassy Android APK Build & Install sheet.
- * Connects directly to MainViewModel's native Gradle builder + PackageInstaller so users
- * never have to copy-paste terminal commands to build or install their apps.
- */
+/** Pure OLED black & white iOS one-tap Android APK Build & Install sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ForgeBuildSheet(
@@ -101,9 +94,7 @@ internal fun ForgeBuildSheet(
         val allowed = context.packageManager.canRequestPackageInstalls()
         canInstallApps = allowed
         if (allowed) {
-            pendingActionAfterPermission?.let { action ->
-                viewModel.performAndroidAction(action)
-            }
+            pendingActionAfterPermission?.let { action -> viewModel.performAndroidAction(action) }
         } else {
             onToast("Allow app installs to install APKs")
         }
@@ -151,7 +142,7 @@ internal fun ForgeBuildSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ForgeGlass.SheetBg,
-        contentColor = ForgeGlass.Ink,
+        contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
@@ -159,34 +150,25 @@ internal fun ForgeBuildSheet(
                 .fillMaxWidth()
                 .heightIn(max = 650.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x99202636))
-                        .border(0.8.dp, ForgeGlass.RimTop, RoundedCornerShape(12.dp)),
+                        .background(ForgeGlass.GlassHigh)
+                        .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.Default.Android,
-                        contentDescription = null,
-                        tint = if (toolsInstalled) ForgeGlass.Green else ForgeGlass.Ink,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Icon(Icons.Default.Android, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(11.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Android APK", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
+                    Text("Android APK", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text(
-                        state.androidBuildMessage ?: if (toolsInstalled) "Ready to build & install" else "One-time toolchain setup needed",
+                        state.androidBuildMessage ?: if (toolsInstalled) "Ready to build" else "Setup required",
                         fontSize = 12.sp,
                         color = ForgeGlass.Muted,
                         maxLines = 1,
@@ -194,7 +176,7 @@ internal fun ForgeBuildSheet(
                     )
                 }
                 if (building) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = ForgeGlass.Ink)
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
                 } else {
                     IconButton(onClick = { viewModel.refreshAndroidDashboard() }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Refresh, "Refresh", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp))
@@ -205,30 +187,24 @@ internal fun ForgeBuildSheet(
                 }
             }
 
-            // 3-Step Readiness Strip
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ReadinessBadge("1. SDK Tools", toolsInstalled, Modifier.weight(1f))
-                ReadinessBadge("2. App Source", projectDetected, Modifier.weight(1f))
-                ReadinessBadge("3. Install Perm", canInstallApps, Modifier.weight(1f))
+                ReadinessBadge("SDK", toolsInstalled, Modifier.weight(1f))
+                ReadinessBadge("Source", projectDetected, Modifier.weight(1f))
+                ReadinessBadge("Perm", canInstallApps, Modifier.weight(1f))
             }
 
-            // Step 1: One-tap Android Toolchain Installer when missing
             if (!toolsInstalled) {
-                GlassPanel(
-                    elevated = true,
-                    accentRim = if (toolsInstalling) ForgeGlass.Pearl else ForgeGlass.Amber,
-                    contentPadding = 14.dp,
-                ) {
+                GlassPanel(elevated = true, contentPadding = 15.dp) {
                     Text(
-                        if (toolsInstalling) "Installing Android toolchain…" else "Install APK build tools once",
-                        fontSize = 14.5.sp,
+                        if (toolsInstalling) "Installing SDK…" else "Install Android Tools",
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ForgeGlass.Ink,
+                        color = Color.White,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        state.devStackMessage ?: "JDK 17 · SDK 36 · ARM64 aapt2 · Gradle 8.14.3 · offline Maven",
-                        fontSize = 11.5.sp,
+                        state.devStackMessage ?: "JDK 17 · SDK 36 · Gradle 8.14.3",
+                        fontSize = 12.sp,
                         color = ForgeGlass.Muted,
                     )
                     Spacer(Modifier.height(10.dp))
@@ -236,30 +212,29 @@ internal fun ForgeBuildSheet(
                         LinearProgressIndicator(
                             progress = { state.devStackProgress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                            color = ForgeGlass.Pearl,
-                            trackColor = Color(0xFF222634),
+                            color = Color.White,
+                            trackColor = Color(0xFF2C2C2E),
                         )
                     } else {
                         GlassActionPill(
-                            label = "Install Android Tools (~570 MB)",
+                            label = "Install · 570 MB",
                             primary = true,
                             modifier = Modifier.fillMaxWidth(),
                             enabled = state.devStackInstalling == null,
-                            leading = { Icon(Icons.Default.Download, null, tint = ForgeGlass.PearlInk, modifier = Modifier.size(16.dp)) },
+                            leading = { Icon(Icons.Default.Download, null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = { viewModel.installDevStack(DevStack.ANDROID) },
                         )
                     }
                 }
             }
 
-            // Step 3: Permission Helper when missing
             if (!canInstallApps) {
-                GlassPanel(elevated = false, accentRim = ForgeGlass.Amber, contentPadding = 12.dp) {
+                GlassPanel(elevated = false, contentPadding = 12.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.Warning, null, tint = ForgeGlass.Amber, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Warning, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Allow app installs", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink)
-                            Text("Lets Forge open Android's installer directly.", fontSize = 11.sp, color = ForgeGlass.Muted)
+                            Text("Allow app installs", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("Opens Android installer directly.", fontSize = 11.5.sp, color = ForgeGlass.Muted)
                         }
                         GlassActionPill(
                             label = "Allow",
@@ -278,45 +253,34 @@ internal fun ForgeBuildSheet(
                 }
             }
 
-            // Primary Build & Run Controls
-            GlassPanel(elevated = true, contentPadding = 14.dp) {
+            GlassPanel(elevated = true, contentPadding = 15.dp) {
                 if (building) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            stageTitle(state.androidBuildStage),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ForgeGlass.Ink,
-                        )
-                        Text(
-                            "Gradle active",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            color = ForgeGlass.Muted,
-                        )
+                        Text(stageTitle(state.androidBuildStage), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text("Gradle", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = ForgeGlass.Muted)
                     }
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                        color = ForgeGlass.Pearl,
-                        trackColor = Color(0xFF222634),
+                        color = Color.White,
+                        trackColor = Color(0xFF2C2C2E),
                     )
                     Spacer(Modifier.height(10.dp))
                     GlassActionPill(
-                        label = "Cancel Build",
+                        label = "Cancel",
                         primary = false,
                         modifier = Modifier.fillMaxWidth(),
-                        leading = { Icon(Icons.Default.Stop, null, tint = ForgeGlass.Ink, modifier = Modifier.size(16.dp)) },
+                        leading = { Icon(Icons.Default.Stop, null, tint = Color.White, modifier = Modifier.size(16.dp)) },
                         onClick = { viewModel.cancelAndroidBuild() },
                     )
                 } else {
                     GlassActionPill(
-                        label = if (state.androidBuildPhase == AndroidBuildPhase.FAILED) "Retry Build & Install" else "Build & Install APK",
+                        label = if (state.androidBuildPhase == AndroidBuildPhase.FAILED) "Retry Build" else "Build & Install",
                         primary = true,
                         modifier = Modifier.fillMaxWidth(),
-                        height = 46.dp,
+                        height = 48.dp,
                         enabled = toolsInstalled && projectDetected && !state.isRunning,
-                        leading = { Icon(Icons.Default.Launch, null, tint = ForgeGlass.PearlInk, modifier = Modifier.size(17.dp)) },
+                        leading = { Icon(Icons.Default.Launch, null, tint = Color.Black, modifier = Modifier.size(17.dp)) },
                         onClick = { trigger(AndroidAction.BUILD_AND_RUN) },
                     )
                     Spacer(Modifier.height(8.dp))
@@ -326,7 +290,7 @@ internal fun ForgeBuildSheet(
                             primary = false,
                             modifier = Modifier.weight(1f),
                             enabled = toolsInstalled && projectDetected && !state.isRunning,
-                            leading = { Icon(Icons.Default.Build, null, tint = ForgeGlass.Ink, modifier = Modifier.size(15.dp)) },
+                            leading = { Icon(Icons.Default.Build, null, tint = Color.White, modifier = Modifier.size(15.dp)) },
                             onClick = { trigger(AndroidAction.FORCE_BUILD) },
                         )
                         GlassActionPill(
@@ -334,7 +298,7 @@ internal fun ForgeBuildSheet(
                             primary = false,
                             modifier = Modifier.weight(1f),
                             enabled = apk != null,
-                            leading = { Icon(Icons.Default.InstallMobile, null, tint = ForgeGlass.Ink, modifier = Modifier.size(15.dp)) },
+                            leading = { Icon(Icons.Default.InstallMobile, null, tint = Color.White, modifier = Modifier.size(15.dp)) },
                             onClick = { trigger(AndroidAction.INSTALL) },
                         )
                         GlassActionPill(
@@ -344,23 +308,14 @@ internal fun ForgeBuildSheet(
                             onClick = { viewModel.cleanAndroidProject() },
                         )
                     }
-                    if (!projectDetected) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "No AndroidManifest / Gradle project detected in this session. Ask the AI to create one or tap + New → Compose.",
-                            fontSize = 11.5.sp,
-                            color = ForgeGlass.Muted,
-                        )
-                    }
                 }
             }
 
-            // Built APK Card
             apk?.let { info ->
-                GlassPanel(elevated = false, accentRim = if (info.stale) ForgeGlass.Amber else ForgeGlass.Green, contentPadding = 13.dp) {
+                GlassPanel(elevated = false, contentPadding = 14.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(info.fileName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(info.fileName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${ForgeWorkspaceIntel.formatBytes(info.sizeBytes)} · ${info.packageName ?: "unknown"}",
                                 fontFamily = FontFamily.Monospace,
@@ -371,57 +326,42 @@ internal fun ForgeBuildSheet(
                             )
                         }
                         if (info.installedMatches) {
-                            Text("Installed", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = ForgeGlass.Green)
+                            Text("Installed", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
-                    }
-                    if (info.stale) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("Source changed since last build — rebuild recommended.", fontSize = 11.sp, color = ForgeGlass.Amber)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassChip("Launch", selected = false) { trigger(AndroidAction.RUN) }
                         GlassChip("Share", selected = false) { viewModel.shareAndroidApk() }
-                        GlassChip("Save APK", selected = false) { saveApkLauncher.launch(info.fileName) }
+                        GlassChip("Save", selected = false) { saveApkLauncher.launch(info.fileName) }
                         if (info.installed) {
-                            GlassChip("App Info", selected = false) { viewModel.openInstalledAndroidAppDetails() }
+                            GlassChip("Info", selected = false) { viewModel.openInstalledAndroidAppDetails() }
                             GlassChip("Uninstall", selected = false) { viewModel.uninstallAndroidApp() }
                         }
                     }
                 }
             }
 
-            // Build Issues
             if (state.androidBuildIssues.isNotEmpty()) {
                 Text("Issues", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ForgeGlass.Muted)
                 state.androidBuildIssues.take(6).forEach { issue ->
-                    GlassPanel(elevated = false, accentRim = ForgeGlass.Red, contentPadding = 11.dp) {
-                        Text(issue.detail, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
-                        issue.suggestion?.let {
-                            Spacer(Modifier.height(2.dp))
-                            Text(it, fontSize = 11.sp, color = ForgeGlass.Muted)
-                        }
+                    GlassPanel(elevated = false, contentPadding = 12.dp) {
+                        Text(issue.detail, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color.White)
                         issue.filePath?.let { path ->
                             Spacer(Modifier.height(2.dp))
-                            Text(
-                                path + (issue.line?.let { ":$it" }.orEmpty()),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = ForgeGlass.Red,
-                            )
+                            Text(path + (issue.line?.let { ":$it" }.orEmpty()), fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = ForgeGlass.Muted)
                         }
                     }
                 }
             }
 
-            // Build Log Console
             if (state.androidBuildLog.isNotBlank()) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        if (showLog) "Hide Build Log" else "Show Build Log",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = ForgeGlass.Ink,
+                        if (showLog) "Hide log" else "Show log",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
                         modifier = Modifier.clickable { showLog = !showLog }.padding(vertical = 4.dp),
                     )
                     Row(
@@ -436,7 +376,7 @@ internal fun ForgeBuildSheet(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(Icons.Default.ContentCopy, null, tint = ForgeGlass.Muted, modifier = Modifier.size(13.dp))
-                        Text("Copy", fontSize = 11.sp, color = ForgeGlass.Muted)
+                        Text("Copy", fontSize = 11.5.sp, color = ForgeGlass.Muted)
                     }
                 }
                 AnimatedVisibility(visible = showLog) {
@@ -449,14 +389,14 @@ internal fun ForgeBuildSheet(
                                 .fillMaxWidth()
                                 .heightIn(min = 90.dp, max = 220.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xCC06070A))
-                                .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(12.dp))
+                                .background(Color.Black)
+                                .border(0.7.dp, ForgeGlass.Hairline, RoundedCornerShape(12.dp))
                                 .verticalScroll(scroll)
                                 .padding(10.dp),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
-                            color = ForgeGlass.Ink,
+                            color = Color(0xFFD1D1D6),
                         )
                     }
                 }
@@ -467,7 +407,7 @@ internal fun ForgeBuildSheet(
     }
 }
 
-/** Shared glass Dev Stacks manager used inside System tab (Android, Python, C/C++, PHP). */
+/** Shared pure B&W Dev Stacks manager (Android, Python, PHP, C/C++). */
 @Composable
 internal fun ForgeDevStacksPanel(
     state: AppUiState,
@@ -484,15 +424,15 @@ internal fun ForgeDevStacksPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(stack.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ForgeGlass.Ink)
+                        Text(stack.label, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = Color.White)
                         Text(
                             stack.installsSummary,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             color = ForgeGlass.Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -503,11 +443,11 @@ internal fun ForgeDevStacksPanel(
                         busy -> Text(
                             "${(state.devStackProgress * 100f).toInt().coerceIn(0, 100)}%",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = ForgeGlass.Ink,
+                            color = Color.White,
                         )
-                        installed -> GlassChip("Remove", selected = false, dotColor = ForgeGlass.Green) {
+                        installed -> GlassChip("Remove", selected = false, dotColor = Color.White) {
                             if (state.devStackInstalling == null) onRemove(stack)
                         }
                         else -> GlassChip("Install", selected = true) {
@@ -519,12 +459,9 @@ internal fun ForgeDevStacksPanel(
                     LinearProgressIndicator(
                         progress = { state.devStackProgress.coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                        color = ForgeGlass.Pearl,
-                        trackColor = Color(0xFF222634),
+                        color = Color.White,
+                        trackColor = Color(0xFF2C2C2E),
                     )
-                    state.devStackMessage?.let {
-                        Text(it, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                 }
             }
             if (idx != optionalStacks.lastIndex) HorizontalDivider(color = ForgeGlass.Hairline)
@@ -536,30 +473,26 @@ internal fun ForgeDevStacksPanel(
 private fun ReadinessBadge(label: String, ok: Boolean, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (ok) Color(0x1C34D399) else Color(0x66181C26))
-            .border(
-                width = 0.8.dp,
-                color = if (ok) ForgeGlass.Green.copy(alpha = 0.4f) else ForgeGlass.Hairline,
-                shape = RoundedCornerShape(10.dp),
-            )
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .clip(CircleShape)
+            .background(if (ok) Color.White else ForgeGlass.GlassHigh)
+            .border(0.7.dp, if (ok) Color.White else ForgeGlass.Hairline, CircleShape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.Center,
     ) {
         Icon(
             if (ok) Icons.Default.Check else Icons.Default.Info,
             contentDescription = null,
-            tint = if (ok) ForgeGlass.Green else ForgeGlass.Muted,
+            tint = if (ok) Color.Black else ForgeGlass.Muted,
             modifier = Modifier.size(13.dp),
         )
+        Spacer(Modifier.width(4.dp))
         Text(
             label,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (ok) ForgeGlass.Ink else ForgeGlass.Muted,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (ok) Color.Black else ForgeGlass.Muted,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -567,14 +500,14 @@ private fun ReadinessBadge(label: String, ok: Boolean, modifier: Modifier = Modi
 private fun stageTitle(stage: AndroidBuildStage): String = when (stage) {
     AndroidBuildStage.IDLE -> "Ready"
     AndroidBuildStage.PREPARING -> "Preparing…"
-    AndroidBuildStage.RESOLVING -> "Resolving dependencies…"
-    AndroidBuildStage.COMPILING -> "Compiling Kotlin / Java…"
-    AndroidBuildStage.RESOURCES -> "Compiling resources…"
-    AndroidBuildStage.PACKAGING -> "Packaging APK…"
+    AndroidBuildStage.RESOLVING -> "Resolving…"
+    AndroidBuildStage.COMPILING -> "Compiling…"
+    AndroidBuildStage.RESOURCES -> "Resources…"
+    AndroidBuildStage.PACKAGING -> "Packaging…"
     AndroidBuildStage.FINDING_APK -> "Locating APK…"
-    AndroidBuildStage.INSTALLING -> "Opening Android installer…"
-    AndroidBuildStage.LAUNCHING -> "Launching app…"
-    AndroidBuildStage.COMPLETE -> "Complete"
+    AndroidBuildStage.INSTALLING -> "Installing…"
+    AndroidBuildStage.LAUNCHING -> "Launching…"
+    AndroidBuildStage.COMPLETE -> "Done"
     AndroidBuildStage.FAILED -> "Failed"
     AndroidBuildStage.CANCELLING -> "Cancelling…"
     AndroidBuildStage.CANCELLED -> "Cancelled"

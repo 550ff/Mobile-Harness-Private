@@ -1,6 +1,5 @@
 package com.jarves.mh.ui
 
-import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -27,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -41,85 +39,67 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Classic obsidian-and-frosted-glass design tokens.
- * Optimized for 120Hz Android GPUs: real hardware blur runs ONLY on static ambient orbs
- * behind the content; scrolling cards use lightweight translucent layers + hairline specular rims.
+ * Pure OLED black & white iOS-inspired design tokens.
+ * Zero blue tint, zero heavy per-frame blur — crisp grouped cards, hairline rims,
+ * high-contrast alabaster pills, and 120Hz spring press physics.
  */
 internal object ForgeGlass {
-    val Bg = Color(0xFF07080B)
-    val DrawerBg = Color(0xEB0F1117)
-    val SheetBg = Color(0xF0111319)
-    val GlassLow = Color(0x6B151821)
-    val GlassMid = Color(0x8C191D28)
-    val GlassHigh = Color(0xA8202533)
-    val RimTop = Color(0x3DFFFFFF)
-    val RimBottom = Color(0x0AFFFFFF)
-    val Hairline = Color(0x1FFFFFFF)
-    val Ink = Color(0xFFF4F5F8)
-    val Muted = Color(0xFF989EAE)
-    val Subtle = Color(0xFF676D7C)
-    val Pearl = Color(0xFFF4F5F8)
-    val PearlBottom = Color(0xFFDDE0E8)
-    val PearlInk = Color(0xFF090A0D)
-    val Green = Color(0xFF34D399)
-    val Amber = Color(0xFFFBBF24)
-    val Red = Color(0xFFF87171)
+    val Bg = Color(0xFF000000)
+    val DrawerBg = Color(0xFF0B0B0D)
+    val SheetBg = Color(0xFF141416)
+    val GlassLow = Color(0xFF0E0E10)
+    val GlassMid = Color(0xFF141416)
+    val GlassHigh = Color(0xFF1C1C1E)
+    val RimTop = Color(0x28FFFFFF)
+    val RimBottom = Color(0x0CFFFFFF)
+    val Hairline = Color(0xFF242426)
+    val Ink = Color(0xFFFFFFFF)
+    val Muted = Color(0xFF8E8E93)
+    val Subtle = Color(0xFF636366)
+    val Pearl = Color(0xFFFFFFFF)
+    val PearlBottom = Color(0xFFEBEBF0)
+    val PearlInk = Color(0xFF000000)
+    val Green = Color(0xFFFFFFFF)
+    val Amber = Color(0xFFA1A1A6)
+    val Red = Color(0xFFD1D1D6)
 }
 
 internal val IdeBg = ForgeGlass.Bg
 internal val IdeSurface = ForgeGlass.SheetBg
-internal val IdeSurfaceElevated = ForgeGlass.GlassMid
+internal val IdeSurfaceElevated = ForgeGlass.GlassHigh
 internal val IdeBorder = ForgeGlass.Hairline
 internal val IdeText = ForgeGlass.Ink
 internal val IdeMuted = ForgeGlass.Muted
 internal val IdeGreen = ForgeGlass.Green
 internal val IdeRed = ForgeGlass.Red
 
-/** Cached static glass backdrop with soft ambient moonlight orbs (zero per-frame gradient churn). */
+/** Pure OLED black backdrop with a whisper-subtle neutral white overhead light. */
 @Composable
 internal fun ForgeGlassBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val orbMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(72.dp)
-    } else {
-        Modifier
-    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ForgeGlass.Bg),
+            .background(ForgeGlass.Bg)
+            .drawWithCache {
+                val glow = Brush.radialGradient(
+                    colors = listOf(Color(0x12FFFFFF), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.04f),
+                    radius = size.maxDimension * 0.52f,
+                )
+                onDrawBehind { drawRect(brush = glow) }
+            },
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(orbMod)
-                .drawWithCache {
-                    val topOrb = Brush.radialGradient(
-                        colors = listOf(Color(0x28A7C0E8), Color(0x0A5E7196), Color.Transparent),
-                        center = Offset(size.width * 0.22f, size.height * 0.08f),
-                        radius = size.maxDimension * 0.46f,
-                    )
-                    val bottomOrb = Brush.radialGradient(
-                        colors = listOf(Color(0x1FE0E4F0), Color(0x06646C80), Color.Transparent),
-                        center = Offset(size.width * 0.86f, size.height * 0.86f),
-                        radius = size.maxDimension * 0.42f,
-                    )
-                    onDrawBehind {
-                        drawRect(brush = topOrb)
-                        drawRect(brush = bottomOrb)
-                    }
-                },
-        )
         content()
     }
 }
 
-/** Tactile spring press scale using graphicsLayer (zero relayout jitter). */
+/** 120Hz spring press feedback using graphicsLayer only (zero relayout). */
 internal fun Modifier.glassPress(
     enabled: Boolean = true,
-    pressedScale: Float = 0.972f,
+    pressedScale: Float = 0.97f,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -130,16 +110,16 @@ internal fun Modifier.glassPress(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,
         ),
-        label = "glass-scale",
+        label = "bw-scale",
     )
     val alpha by animateFloatAsState(
         targetValue = when {
-            !enabled -> 0.45f
-            pressed -> 0.88f
+            !enabled -> 0.4f
+            pressed -> 0.84f
             else -> 1f
         },
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "glass-alpha",
+        label = "bw-alpha",
     )
     this
         .graphicsLayer {
@@ -155,79 +135,54 @@ internal fun Modifier.glassPress(
         )
 }
 
-/** Translucent frosted panel with top-lit specular glass rim — fast even inside LazyColumn. */
+/** Crisp iOS grouped obsidian surface with subtle hairline rim. */
 @Composable
 internal fun GlassPanel(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 20.dp,
     elevated: Boolean = false,
     accentRim: Color? = null,
-    contentPadding: Dp = 14.dp,
+    contentPadding: Dp = 15.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val fillBrush = remember(elevated) {
-        if (elevated) {
-            Brush.verticalGradient(listOf(Color(0xAD222736), Color(0x8A151923)))
-        } else {
-            Brush.verticalGradient(listOf(Color(0x8A1B1F2B), Color(0x6612151D)))
-        }
-    }
-    val borderBrush = remember(accentRim) {
-        if (accentRim != null) {
-            Brush.verticalGradient(listOf(accentRim.copy(alpha = 0.58f), accentRim.copy(alpha = 0.16f)))
-        } else {
-            Brush.verticalGradient(listOf(ForgeGlass.RimTop, ForgeGlass.RimBottom))
-        }
-    }
+    val fill = if (elevated) ForgeGlass.GlassHigh else ForgeGlass.GlassMid
+    val borderColor = accentRim?.copy(alpha = 0.45f) ?: ForgeGlass.Hairline
     val tapMod = if (onClick != null) Modifier.glassPress(onClick = onClick) else Modifier
     Column(
         modifier = modifier
             .then(tapMod)
             .clip(shape)
-            .background(fillBrush)
-            .border(width = 0.8.dp, brush = borderBrush, shape = shape)
+            .background(fill)
+            .border(width = 0.8.dp, color = borderColor, shape = shape)
             .padding(contentPadding),
         content = content,
     )
 }
 
-/** Crisp classic alabaster or frosted secondary action button. */
+/** Pure white primary or charcoal secondary iOS capsule pill button. */
 @Composable
 internal fun GlassActionPill(
     label: String,
     primary: Boolean,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    height: Dp = 42.dp,
-    cornerRadius: Dp = 13.dp,
+    height: Dp = 44.dp,
+    cornerRadius: Dp = 22.dp,
     leading: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val fill = remember(primary) {
-        if (primary) {
-            Brush.verticalGradient(listOf(ForgeGlass.Pearl, ForgeGlass.PearlBottom))
-        } else {
-            Brush.verticalGradient(listOf(Color(0x961F2432), Color(0x73141720)))
-        }
-    }
-    val borderBrush = remember(primary) {
-        if (primary) {
-            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.25f)))
-        } else {
-            Brush.verticalGradient(listOf(ForgeGlass.RimTop, ForgeGlass.RimBottom))
-        }
-    }
+    val fill = if (primary) ForgeGlass.Pearl else ForgeGlass.GlassHigh
+    val borderColor = if (primary) Color.White else ForgeGlass.Hairline
     Box(
         modifier = modifier
             .glassPress(enabled = enabled, onClick = onClick)
             .clip(shape)
             .background(fill)
-            .border(width = 0.8.dp, brush = borderBrush, shape = shape)
-            .padding(horizontal = 14.dp)
-            .let { if (height > 0.dp) it else it },
+            .border(width = 0.8.dp, color = borderColor, shape = shape)
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -238,9 +193,9 @@ internal fun GlassActionPill(
             leading?.invoke()
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.1).sp,
+                letterSpacing = (-0.15).sp,
                 color = if (primary) ForgeGlass.PearlInk else ForgeGlass.Ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -249,6 +204,7 @@ internal fun GlassActionPill(
     }
 }
 
+/** Crisp monochrome pill chip / segment tab. */
 @Composable
 internal fun GlassChip(
     label: String,
@@ -257,18 +213,18 @@ internal fun GlassChip(
     dotColor: Color? = null,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = CircleShape
     Box(
         modifier = modifier
             .glassPress(pressedScale = 0.96f, onClick = onClick)
             .clip(shape)
-            .background(if (selected) ForgeGlass.Pearl else Color(0x73181C26))
+            .background(if (selected) ForgeGlass.Pearl else Color(0xFF1C1C1E))
             .border(
-                width = 0.8.dp,
+                width = 0.7.dp,
                 color = if (selected) Color.White else ForgeGlass.Hairline,
                 shape = shape,
             )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -276,11 +232,11 @@ internal fun GlassChip(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             dotColor?.let { color ->
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(if (selected) ForgeGlass.PearlInk else color))
             }
             Text(
                 text = label,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (selected) ForgeGlass.PearlInk else ForgeGlass.Muted,
                 maxLines = 1,
