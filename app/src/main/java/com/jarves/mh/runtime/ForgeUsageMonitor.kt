@@ -41,10 +41,17 @@ internal object ForgeUsageMonitor {
         if (text.isNullOrBlank()) return false
         val lower = text.lowercase(Locale.US)
         return "out of credits" in lower ||
-            "quota" in lower ||
+            "no credits" in lower ||
+            "quota exceeded" in lower ||
+            "quota exhausted" in lower ||
+            "quota limit" in lower ||
+            "insufficient quota" in lower ||
+            "exceeded your current quota" in lower ||
             "rate limit" in lower ||
             "resource_exhausted" in lower ||
-            "429" in lower ||
+            "http 429" in lower ||
+            "status 429" in lower ||
+            "error 429" in lower ||
             "credit limit" in lower ||
             "usage limit" in lower
     }
@@ -117,11 +124,10 @@ internal object ForgeUsageMonitor {
         val workspace = File(context.filesDir, "workspaces/antigravity-status").apply { mkdirs() }
         val log = File(context.cacheDir, "agy-usage-${System.nanoTime()}.log")
         try {
-            // Try `agy status` first; if unsupported by CLI version, fall back to `agy models`.
             val script = """
                 export AGY_CLI_DISABLE_AUTO_UPDATE=true
-                OUT=$(${RuntimeInstaller.AGY_GUEST_PATH} status 2>&1)
-                CODE=$?
+                OUT=${'$'}(${RuntimeInstaller.AGY_GUEST_PATH} status 2>&1)
+                CODE=${'$'}?
                 if [ "${'$'}CODE" -eq 0 ] && [ -n "${'$'}OUT" ]; then
                     printf '%s\n' "${'$'}OUT"
                 fi

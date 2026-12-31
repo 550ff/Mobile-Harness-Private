@@ -38,6 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,7 +88,7 @@ internal fun ForgeWorkspaceFilesSheet(
     var entries by remember { mutableStateOf<List<WorkspaceFileNode>>(emptyList()) }
     var openedFile by remember { mutableStateOf<File?>(null) }
     var openedContent by remember { mutableStateOf<String?>(null) }
-    var reloadTick by remember { mutableStateOf(0) }
+    var reloadTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(currentDir, reloadTick) {
         entries = withContext(Dispatchers.IO) {
