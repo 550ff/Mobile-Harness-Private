@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -452,6 +451,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     fun sendNow(raw: String) {
         val text = raw.trim()
         if (text.isEmpty() || state.isRunning) return
+        input = ""
         if (state.activeProject == null) {
             viewModel.createQuickProject()
         }
