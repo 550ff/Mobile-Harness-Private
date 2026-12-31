@@ -483,8 +483,8 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
     val quotaChipLabel = when {
         usingFreeLlm -> "Free"
-        agyReport.buckets.isNotEmpty() -> "${agyReport.buckets.minOf { it.remainingPercent }}%"
-        agyReport.health == AgyQuotaHealth.EXHAUSTED -> "Limit"
+        agyUsageReport.buckets.isNotEmpty() -> "${agyUsageReport.buckets.minOf { it.remainingPercent }}%"
+        agyUsageReport.health == AgyQuotaHealth.EXHAUSTED -> "Limit"
         else -> "Quota"
     }
 
@@ -892,11 +892,12 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     )
 
                     // Live Quota Pill
+                    val quotaExhausted = agyUsageReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm
                     Box(
                         modifier = Modifier
                             .glassPress { showUsageSheet = true }
                             .clip(CircleShape)
-                            .background(if (agyReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) Color.White else ForgeGlass.GlassHigh)
+                            .background(if (quotaExhausted) Color.White else ForgeGlass.GlassHigh)
                             .border(0.7.dp, ForgeGlass.Hairline, CircleShape)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
@@ -904,7 +905,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             Icon(
                                 Icons.Default.Bolt,
                                 null,
-                                tint = if (agyReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) Color.Black else Color.White,
+                                tint = if (quotaExhausted) Color.Black else Color.White,
                                 modifier = Modifier.size(12.dp),
                             )
                             Text(
@@ -912,7 +913,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (agyReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm) Color.Black else Color.White,
+                                color = if (quotaExhausted) Color.Black else Color.White,
                             )
                         }
                     }
