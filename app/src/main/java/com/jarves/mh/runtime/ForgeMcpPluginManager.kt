@@ -3,6 +3,7 @@ package com.jarves.mh.runtime
 import android.content.Context
 import android.system.Os
 import com.jarves.mh.data.ApiKeyVault
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -323,7 +324,7 @@ internal object ForgeMcpPluginManager {
                 conn.setRequestProperty("User-Agent", "ForgeStudio-MCP")
                 sessionId?.let { conn.setRequestProperty("Mcp-Session-Id", it) }
                 customHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-                try {
+                return try {
                     conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
                     val code = conn.responseCode
                     if (code == 401 || code == 403) {
@@ -338,21 +339,22 @@ internal object ForgeMcpPluginManager {
                     conn.getHeaderField("Mcp-Session-Id")?.takeIf(String::isNotBlank)?.let { sessionId = it }
                     if (!expectReply || code == 202 || code == 204) {
                         runCatching { conn.inputStream?.close() }
-                        return null
-                    }
-                    val contentType = conn.contentType.orEmpty()
-                    val raw = conn.inputStream.use { input ->
-                        val buf = ByteArray(8192)
-                        val out = java.io.ByteArrayOutputStream()
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (out.size() + n > MAX_BODY_BYTES) break
-                            out.write(buf, 0, n)
+                        null
+                    } else {
+                        val contentType = conn.contentType.orEmpty()
+                        val raw = conn.inputStream.use { input ->
+                            val buf = ByteArray(8192)
+                            val out = ByteArrayOutputStream()
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                if (out.size() + n > MAX_BODY_BYTES) break
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray().toString(Charsets.UTF_8)
                         }
-                        out.toByteArray().toString(Charsets.UTF_8)
+                        parseSseJsonRpcReply(raw, contentType)
                     }
-                    parseSseJsonRpcReply(raw, contentType)
                 } finally {
                     conn.disconnect()
                 }
@@ -593,7 +595,6 @@ internal object ForgeMcpPluginManager {
             custom.forEach { add(it.name) }
         }
 
-        // Antigravity CLI global MCP config (write to both modern & legacy paths so 1.5.20+ picks it up)
         val agyServers = linkedMapOf<String, JSONObject>()
         if (github.enabled && github.enableAgy && token.isNotEmpty()) {
             agyServers[GITHUB_MCP_SERVER_ID] = buildGitHubMcpEntry(
@@ -620,7 +621,6 @@ internal object ForgeMcpPluginManager {
             pruneKeys,
         )
 
-        // Claude Code user-scoped MCP config (~/.claude.json top-level mcpServers)
         val claudeServers = linkedMapOf<String, JSONObject>()
         if (github.enabled && github.enableClaude && token.isNotEmpty()) {
             claudeServers[GITHUB_MCP_SERVER_ID] = buildGitHubMcpEntry(
