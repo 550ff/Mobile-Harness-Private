@@ -17,7 +17,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,11 +50,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
@@ -112,6 +114,8 @@ import com.jarves.mh.model.Project
 import com.jarves.mh.model.ProviderKind
 import com.jarves.mh.runtime.AntigravityAuthStatus
 import com.jarves.mh.runtime.ForgeInstallPhase
+import com.jarves.mh.runtime.ForgeProjectGit
+import com.jarves.mh.runtime.ForgeQuickGitMeta
 import com.jarves.mh.runtime.ForgeRuntimeManager
 import com.jarves.mh.runtime.ForgeWorkspaceIntel
 import com.jarves.mh.runtime.FreeLlmApiConnectResult
@@ -124,7 +128,6 @@ import com.jarves.mh.runtime.NativeSpawnProcess
 import com.jarves.mh.runtime.RuntimeInstaller
 import com.jarves.mh.runtime.WorkspaceIntel
 import java.io.File
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -136,9 +139,8 @@ private enum class ForgeEngineTab { AGY, FREE }
 private data class ShellTermLine(val cmd: String, val out: String, val exit: Int)
 
 /**
- * Completely fresh, zero-legacy-UI iOS-style OLED shell for Forge Studio.
- * Big bold letters, minimal copy, 120Hz spring transitions, direct Antigravity 1.5.20
- * & FreeLLMAPI controls, fullscreen Chat, Projects, Terminal, and Settings.
+ * Pure OLED black & white iOS-style shell for Forge Studio with tightly integrated
+ * Git/GitHub sync, shared workspaces across AGY / FreeLLMAPI / DSH, Shell, and Settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,18 +156,26 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     var currentTab by rememberSaveable { mutableStateOf(ForgeTab.HOME) }
     var chatOpen by rememberSaveable { mutableStateOf(false) }
     var showNewProject by rememberSaveable { mutableStateOf(false) }
+    var showImportClone by rememberSaveable { mutableStateOf(false) }
     var showModelSheet by rememberSaveable { mutableStateOf(false) }
+    var showChatsSheet by rememberSaveable { mutableStateOf(false) }
+    var gitSheetProject by remember { mutableStateOf<Project?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var lastToastSeen by remember { mutableStateOf<String?>(null) }
     var liveAgyModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var syncingModels by remember { mutableStateOf(false) }
     var intelByProject by remember { mutableStateOf<Map<String, WorkspaceIntel>>(emptyMap()) }
+    var gitMetaByProject by remember { mutableStateOf<Map<String, ForgeQuickGitMeta>>(emptyMap()) }
+    var gitRefreshTick by remember { mutableStateOf(0) }
+    var wasImportingOrCloning by remember { mutableStateOf(false) }
     val termLines = remember { mutableStateListOf<ShellTermLine>() }
 
     val anyBusy = install.phase == ForgeInstallPhase.DOWNLOADING ||
         install.phase == ForgeInstallPhase.EXTRACTING ||
         gateway.phase == FreeLlmApiPhase.INSTALLING ||
         gateway.phase == FreeLlmApiPhase.STARTING ||
+        state.gitCloneRunning ||
+        state.projectImporting ||
         state.isRunning
 
     DisposableEffect(anyBusy) {
@@ -191,14 +201,30 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         }
     }
 
-    LaunchedEffect(state.projects) {
-        if (state.projects.isEmpty()) return@LaunchedEffect
-        intelByProject = withContext(Dispatchers.IO) {
-            state.projects.take(20).associate { project ->
-                val root = ForgeWorkspaceIntel.resolveProjectRoot(context.filesDir, project.id, project.rootPath)
-                project.id to ForgeWorkspaceIntel.inspectWorkspace(root, project.id)
-            }
+    // Auto-open newly cloned/imported shared workspace when background job finishes.
+    LaunchedEffect(state.gitCloneRunning, state.projectImporting, state.activeProject?.id) {
+        val busyNow = state.gitCloneRunning || state.projectImporting
+        if (wasImportingOrCloning && !busyNow && state.activeProject != null) {
+            gitRefreshTick++
+            chatOpen = true
         }
+        wasImportingOrCloning = busyNow
+    }
+
+    LaunchedEffect(state.projects, gitRefreshTick) {
+        if (state.projects.isEmpty()) return@LaunchedEffect
+        val (intel, gitMeta) = withContext(Dispatchers.IO) {
+            val scan = mutableMapOf<String, WorkspaceIntel>()
+            val gMeta = mutableMapOf<String, ForgeQuickGitMeta>()
+            state.projects.take(25).forEach { project ->
+                val root = ForgeProjectGit.projectRoot(context.filesDir, project)
+                scan[project.id] = ForgeWorkspaceIntel.inspectWorkspace(root, project.id)
+                gMeta[project.id] = ForgeProjectGit.inspectQuick(root)
+            }
+            scan to gMeta
+        }
+        intelByProject = intel
+        gitMetaByProject = gitMeta
     }
 
     fun syncAgyModelsNow() {
@@ -219,7 +245,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         }
     }
 
-    // Automatically refresh live Antigravity models when signed in and list is empty.
     LaunchedEffect(state.antigravityAuth.status, runtime.agyReady) {
         if (runtime.agyReady &&
             state.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN &&
@@ -260,6 +285,42 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         )
     }
 
+    if (showImportClone) {
+        ForgeImportCloneSheet(
+            state = state,
+            onStartGitHubLogin = { viewModel.startGitHubLogin() },
+            onNewGitHubCode = { viewModel.generateNewGitHubCode() },
+            onRefreshRepos = { viewModel.refreshGitHubRepositories() },
+            onDisconnectGitHub = { viewModel.disconnectGitHub() },
+            onCloneGitHub = { repo -> viewModel.cloneGitHubRepository(repo) },
+            onCloneUrl = { url -> viewModel.clonePublicGitRepository(url) },
+            onImportZip = { uri -> viewModel.importZipProject(uri) },
+            onToast = { toastText = it },
+            onDismiss = { showImportClone = false },
+        )
+    }
+
+    gitSheetProject?.let { targetProject ->
+        ForgeGitSheet(
+            project = targetProject,
+            onToast = { toastText = it },
+            onGitChanged = { gitRefreshTick++ },
+            onDismiss = { gitSheetProject = null },
+        )
+    }
+
+    if (showChatsSheet && state.activeProject != null) {
+        ForgeProjectChatsSheet(
+            projectName = state.activeProject!!.name,
+            chats = state.projectChats,
+            activeChatId = state.activeChatId,
+            enabled = !state.isRunning,
+            onCreate = { viewModel.createChat() },
+            onSwitch = { viewModel.switchChat(it) },
+            onDismiss = { showChatsSheet = false },
+        )
+    }
+
     if (showModelSheet) {
         ModelPickerSheet(
             state = state,
@@ -297,14 +358,18 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 label = "forge-chat-nav",
             ) { inChat ->
                 if (inChat && state.activeProject != null) {
+                    val active = state.activeProject!!
                     ForgeChatScreen(
                         state = state,
-                        project = state.activeProject!!,
+                        project = active,
+                        gitMeta = gitMetaByProject[active.id],
                         agyReady = runtime.agyReady,
                         onBack = { chatOpen = false },
                         onSend = { viewModel.sendPrompt(it) },
                         onStop = { viewModel.stopTask() },
                         onOpenModelSheet = { showModelSheet = true },
+                        onOpenGit = { gitSheetProject = active },
+                        onOpenChats = { showChatsSheet = true },
                         onUndo = { viewModel.undoLastChanges() },
                         onKeep = { viewModel.keepLastChanges() },
                     )
@@ -331,23 +396,29 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                                     dshReady = runtime.dshReady,
                                     freeBytes = runtime.freeStorageBytes,
                                     intelByProject = intelByProject,
+                                    gitMetaByProject = gitMetaByProject,
                                     liveAgyModels = liveAgyModels.ifEmpty { state.antigravityModels },
                                     onNewProject = { showNewProject = true },
+                                    onCloneImport = { showImportClone = true },
                                     onQuickChat = { quickChatNow() },
                                     onOpenTerminal = { currentTab = ForgeTab.TERMINAL },
                                     onOpenProjects = { currentTab = ForgeTab.PROJECTS },
                                     onOpenModels = { showModelSheet = true },
                                     onOpenProject = { openProjectChat(it) },
+                                    onOpenProjectGit = { gitSheetProject = it },
                                     onSyncAgyModels = { syncAgyModelsNow() },
                                     onToast = { toastText = it },
                                 )
 
                                 ForgeTab.PROJECTS -> ForgeProjectsTab(
-                                    projects = state.projects,
+                                    state = state,
                                     intelByProject = intelByProject,
+                                    gitMetaByProject = gitMetaByProject,
                                     onNew = { showNewProject = true },
+                                    onCloneImport = { showImportClone = true },
                                     onQuick = { quickChatNow() },
                                     onOpen = { openProjectChat(it) },
+                                    onOpenGit = { gitSheetProject = it },
                                     onRename = { id, newName -> viewModel.renameProject(id, newName) },
                                     onDelete = { id -> viewModel.deleteProject(id) },
                                 )
@@ -378,13 +449,13 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                                     dshReady = runtime.dshReady,
                                     coreReady = runtime.coreReady,
                                     freeBytes = runtime.freeStorageBytes,
+                                    onOpenGitHub = { showImportClone = true },
                                     onOpenModels = { showModelSheet = true },
                                     onToast = { toastText = it },
                                 )
                             }
                         }
 
-                        // Floating iOS Glass Dock
                         FloatingIosDock(
                             active = currentTab,
                             onSelect = { currentTab = it },
@@ -397,7 +468,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 }
             }
 
-            // Floating iOS Toast Pill
             AnimatedVisibility(
                 visible = !toastText.isNullOrBlank(),
                 enter = slideInVertically { -it } + fadeIn(),
@@ -509,13 +579,16 @@ private fun ForgeHomeTab(
     dshReady: Boolean,
     freeBytes: Long,
     intelByProject: Map<String, WorkspaceIntel>,
+    gitMetaByProject: Map<String, ForgeQuickGitMeta>,
     liveAgyModels: List<String>,
     onNewProject: () -> Unit,
+    onCloneImport: () -> Unit,
     onQuickChat: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenProjects: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenProject: (Project) -> Unit,
+    onOpenProjectGit: (Project) -> Unit,
     onSyncAgyModels: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -622,7 +695,6 @@ private fun ForgeHomeTab(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Large Title
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -678,10 +750,11 @@ private fun ForgeHomeTab(
                     onClick = onNewProject,
                 )
                 IosSecondaryPill(
-                    label = "Chat",
+                    label = "Clone",
                     modifier = Modifier.weight(1f),
                     height = 56.dp,
-                    onClick = onQuickChat,
+                    leading = { Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                    onClick = onCloneImport,
                 )
                 Box(
                     modifier = Modifier
@@ -804,7 +877,7 @@ private fun ForgeHomeTab(
                                     !agyReady -> if (installError != null) "Retry" else "Install"
                                     !agySignedIn -> "Sign In"
                                     state.agentKind != AgentKind.ANTIGRAVITY -> "Use"
-                                    else -> "Models"
+                                    else -> "Chat"
                                 },
                                 modifier = Modifier.weight(1f),
                                 height = 52.dp,
@@ -826,7 +899,7 @@ private fun ForgeHomeTab(
                                             viewModel.startAntigravityLogin()
                                         }
                                         state.agentKind != AgentKind.ANTIGRAVITY -> viewModel.selectAgent(AgentKind.ANTIGRAVITY)
-                                        else -> onOpenModels()
+                                        else -> onQuickChat()
                                     }
                                 },
                             )
@@ -1053,7 +1126,7 @@ private fun ForgeHomeTab(
             }
         }
 
-        // Projects Section
+        // Shared Projects Section with instant Git branch + action pill
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -1089,7 +1162,13 @@ private fun ForgeHomeTab(
                 } else {
                     DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 0.dp) {
                         recent.forEachIndexed { idx, p ->
-                            ProjectRow(p, intelByProject[p.id]) { onOpenProject(p) }
+                            ProjectRow(
+                                project = p,
+                                intel = intelByProject[p.id],
+                                gitMeta = gitMetaByProject[p.id],
+                                onOpenGit = { onOpenProjectGit(p) },
+                                onClick = { onOpenProject(p) },
+                            )
                             if (idx != recent.lastIndex) HorizontalDivider(Modifier.padding(start = 62.dp), color = Color(0xFF222225))
                         }
                     }
@@ -1097,7 +1176,6 @@ private fun ForgeHomeTab(
             }
         }
 
-        // Footer
         item {
             Text(
                 "${ForgeWorkspaceIntel.formatBytes(freeBytes)} free · v${BuildConfig.VERSION_NAME}",
@@ -1111,11 +1189,14 @@ private fun ForgeHomeTab(
 
 @Composable
 private fun ForgeProjectsTab(
-    projects: List<Project>,
+    state: AppUiState,
     intelByProject: Map<String, WorkspaceIntel>,
+    gitMetaByProject: Map<String, ForgeQuickGitMeta>,
     onNew: () -> Unit,
+    onCloneImport: () -> Unit,
     onQuick: () -> Unit,
     onOpen: (Project) -> Unit,
+    onOpenGit: (Project) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
@@ -1169,21 +1250,61 @@ private fun ForgeProjectsTab(
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Work", fontSize = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp, color = Color.White, modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Work", fontSize = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp, color = Color.White)
+                    Text(
+                        state.githubLogin?.let { "Shared · @$it" } ?: "Shared workspaces",
+                        fontSize = 13.sp,
+                        color = Color(0xFF8E8E93),
+                    )
+                }
                 IosPrimaryPill(label = "New", height = 42.dp, onClick = onNew)
             }
         }
         item {
-            IosSecondaryPill(label = "Quick Chat", modifier = Modifier.fillMaxWidth(), height = 52.dp, onClick = onQuick)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSecondaryPill(
+                    label = "Clone / ZIP",
+                    modifier = Modifier.weight(1f),
+                    height = 50.dp,
+                    leading = { Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                    onClick = onCloneImport,
+                )
+                IosSecondaryPill(
+                    label = "Quick Chat",
+                    modifier = Modifier.weight(1f),
+                    height = 50.dp,
+                    onClick = onQuick,
+                )
+            }
         }
+
+        if (state.gitCloneRunning || state.projectImporting) {
+            item {
+                DepthCard(cornerRadius = 18.dp, elevated = true, highlighted = true, contentPadding = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Text(
+                            state.gitCloneMessage ?: state.projectImportMessage ?: "Working…",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+
         item {
-            if (projects.isEmpty()) {
-                DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 32.dp, onClick = onNew) {
+            if (state.projects.isEmpty()) {
+                DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 32.dp, onClick = onCloneImport) {
                     Text("No projects yet", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF8E8E93))
                 }
             } else {
                 DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 0.dp) {
-                    projects.sortedByDescending { it.updatedAtMillis }.forEachIndexed { idx, p ->
+                    state.projects.sortedByDescending { it.updatedAtMillis }.forEachIndexed { idx, p ->
+                        val gMeta = gitMetaByProject[p.id]
+                        val intel = intelByProject[p.id]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1201,12 +1322,23 @@ private fun ForgeProjectsTab(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(p.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val intel = intelByProject[p.id]
                                 val meta = listOfNotNull(
+                                    gMeta?.branch?.let { "git:$it" },
                                     intel?.stackLabel?.takeIf { it != "EMPTY" },
                                     intel?.fileCount?.takeIf { it > 0 }?.let { "$it files" },
                                 ).joinToString(" · ")
-                                if (meta.isNotEmpty()) Text(meta, fontSize = 12.sp, color = Color(0xFF8E8E93))
+                                if (meta.isNotEmpty()) Text(meta, fontSize = 12.sp, color = Color(0xFF8E8E93), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(
+                                onClick = { onOpenGit(p) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.CloudUpload,
+                                    "Git",
+                                    tint = if (gMeta?.isRepo == true) Color.White else Color(0xFF636366),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                             IconButton(
                                 onClick = {
@@ -1216,7 +1348,7 @@ private fun ForgeProjectsTab(
                                 modifier = Modifier.size(34.dp),
                             ) { Icon(Icons.Default.Tune, "Manage", tint = Color(0xFF8E8E93), modifier = Modifier.size(18.dp)) }
                         }
-                        if (idx != projects.lastIndex) HorizontalDivider(Modifier.padding(start = 66.dp), color = Color(0xFF222225))
+                        if (idx != state.projects.lastIndex) HorizontalDivider(Modifier.padding(start = 66.dp), color = Color(0xFF222225))
                     }
                 }
             }
@@ -1228,11 +1360,14 @@ private fun ForgeProjectsTab(
 private fun ForgeChatScreen(
     state: AppUiState,
     project: Project,
+    gitMeta: ForgeQuickGitMeta?,
     agyReady: Boolean,
     onBack: () -> Unit,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onOpenModelSheet: () -> Unit,
+    onOpenGit: () -> Unit,
+    onOpenChats: () -> Unit,
     onUndo: () -> Unit,
     onKeep: () -> Unit,
 ) {
@@ -1260,7 +1395,7 @@ private fun ForgeChatScreen(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        // Top Header Bar
+        // Top Header Bar with shared-project Git + Chats + Model controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1275,31 +1410,48 @@ private fun ForgeChatScreen(
                     .background(Color(0xFF1C1C1E)),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(project.name, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(project.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (state.isRunning) "Working…" else state.agentKind.title,
-                    fontSize = 12.sp,
+                    buildString {
+                        append(if (state.isRunning) "Working…" else state.agentKind.title)
+                        gitMeta?.branch?.let {
+                            append(" · ")
+                            append(it)
+                        }
+                    },
+                    fontSize = 11.5.sp,
                     color = Color(0xFF8E8E93),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+            }
+            IconButton(onClick = onOpenGit, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Default.CloudUpload,
+                    "Git",
+                    tint = if (gitMeta?.isRepo == true) Color.White else Color(0xFF8E8E93),
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            IconButton(onClick = onOpenChats, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.History, "Chats", tint = Color.White, modifier = Modifier.size(19.dp))
             }
             Box(
                 modifier = Modifier
                     .iosSpringClick(onClick = onOpenModelSheet)
                     .clip(CircleShape)
                     .background(Color(0xFF1C1C1E))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(modelLabel.take(16), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
-                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color(0xFF8E8E93), modifier = Modifier.size(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(modelLabel.take(12), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color(0xFF8E8E93), modifier = Modifier.size(15.dp))
                 }
             }
         }
 
-        // Messages List
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1359,7 +1511,6 @@ private fun ForgeChatScreen(
             }
         }
 
-        // Pending File Changes Bar
         if (state.changes.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -1373,13 +1524,13 @@ private fun ForgeChatScreen(
             ) {
                 Text("${state.changes.size} changed", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    TinyAction("Diff") { onOpenGit() }
                     TinyAction("Undo") { onUndo() }
                     TinyAction("Keep") { onKeep() }
                 }
             }
         }
 
-        // Floating iOS Composer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1445,7 +1596,7 @@ private fun ChatBubbleIos(msg: ChatMessage) {
     ) {
         Box(
             modifier = Modifier
-                .widthInMax(maxFraction = 0.86f)
+                .fillMaxWidth(0.86f)
                 .clip(RoundedCornerShape(22.dp))
                 .background(if (isUser) Color.White else Color(0xFF141416))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1461,8 +1612,6 @@ private fun ChatBubbleIos(msg: ChatMessage) {
         }
     }
 }
-
-private fun Modifier.widthInMax(maxFraction: Float): Modifier = this.fillMaxWidth(maxFraction)
 
 @Composable
 private fun ForgeTerminalTab(
@@ -1483,7 +1632,7 @@ private fun ForgeTerminalTab(
             IconButton(onClick = onClear) { Icon(Icons.Default.Delete, "Clear", tint = Color(0xFF8E8E93)) }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf("ls -la", "agy --version", "node -v", "df -h")) { quick ->
+            items(listOf("ls -la", "agy --version", "git status", "node -v", "df -h")) { quick ->
                 Box(
                     modifier = Modifier
                         .iosSpringClick { onRun(quick) }
@@ -1570,6 +1719,7 @@ private fun ForgeSettingsTab(
     dshReady: Boolean,
     coreReady: Boolean,
     freeBytes: Long,
+    onOpenGitHub: () -> Unit,
     onOpenModels: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -1586,6 +1736,17 @@ private fun ForgeSettingsTab(
     ) {
         item {
             Text("More", fontSize = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.1).sp, color = Color.White)
+        }
+
+        // GitHub & Sync
+        item {
+            DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 0.dp) {
+                SettingsRow(
+                    title = "GitHub",
+                    value = state.githubLogin?.let { "@$it" } ?: "Connect",
+                    onClick = onOpenGitHub,
+                )
+            }
         }
 
         // Antigravity Group
@@ -1646,7 +1807,6 @@ private fun ForgeSettingsTab(
             }
         }
 
-        // System / iQOO Z10x Android 15 Helper
         item {
             DepthCard(cornerRadius = 24.dp, elevated = true, contentPadding = 0.dp) {
                 SettingsRow("Android 15 Dev Options", "Open") {
@@ -1826,12 +1986,18 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ProjectRow(project: Project, intel: WorkspaceIntel?, onClick: () -> Unit) {
+private fun ProjectRow(
+    project: Project,
+    intel: WorkspaceIntel?,
+    gitMeta: ForgeQuickGitMeta?,
+    onOpenGit: () -> Unit,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .iosSpringClick(pressedScale = 0.985f, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 15.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1845,10 +2011,19 @@ private fun ProjectRow(project: Project, intel: WorkspaceIntel?, onClick: () -> 
         Column(modifier = Modifier.weight(1f)) {
             Text(project.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = listOfNotNull(
+                gitMeta?.branch?.let { "git:$it" },
                 intel?.stackLabel?.takeIf { it != "EMPTY" },
                 intel?.fileCount?.takeIf { it > 0 }?.let { "$it files" },
             ).joinToString(" · ")
-            if (meta.isNotEmpty()) Text(meta, fontSize = 12.sp, color = Color(0xFF8E8E93))
+            if (meta.isNotEmpty()) Text(meta, fontSize = 12.sp, color = Color(0xFF8E8E93), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = onOpenGit, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Default.CloudUpload,
+                "Git",
+                tint = if (gitMeta?.isRepo == true) Color.White else Color(0xFF636366),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
