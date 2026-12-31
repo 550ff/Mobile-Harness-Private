@@ -71,4 +71,24 @@ class FreeLlmApiRuntimeConfigTest {
         assertFalse(FreeLlmApiRuntimeConfig.isValidUnifiedKey("sk-12345678901234567890"))
         assertFalse(FreeLlmApiRuntimeConfig.isValidUnifiedKey("freellmapi-short"))
     }
+
+    @Test
+    fun parsesFreeLlmInstallProgressMarkers() {
+        val sample = """
+            [MH] PCT:10 Downloading FreeLLMAPI archive…
+            [MH] PCT:38 Installing packages (12x parallel)…
+            npm warn deprecated something
+        """.trimIndent()
+        val (fraction, label) = FreeLlmApiController.parseInstallStatus(sample)
+        assertEquals(0.38f, fraction, 0.001f)
+        assertEquals("Installing packages (12x parallel)…", label)
+
+        val (legacyPct, legacyLabel) = FreeLlmApiController.parseInstallStatus("[MH] Cleaning caches")
+        assertEquals(-1f, legacyPct, 0.001f)
+        assertEquals("Cleaning caches", legacyLabel)
+
+        val (emptyPct, emptyLabel) = FreeLlmApiController.parseInstallStatus("")
+        assertEquals(-1f, emptyPct, 0.001f)
+        assertEquals("Preparing FreeLLMAPI…", emptyLabel)
+    }
 }

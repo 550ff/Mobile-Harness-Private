@@ -49,6 +49,7 @@ data class FreeLlmApiSnapshot(
     val running: Boolean = false,
     val message: String = "Not installed",
     val error: String? = null,
+    val progress: Float = -1f,
 )
 
 sealed interface FreeLlmApiConnectResult {
@@ -73,6 +74,24 @@ object FreeLlmApiController {
     @Volatile internal var gatewayProcess: Process? = null
     @Volatile internal var serviceActive: Boolean = false
     @Volatile internal var externalRunning: Boolean = false
+
+    private val pctMarkerRegex = Regex("""^\[MH]\s*PCT:(\d{1,3})\s*(.*)$""")
+
+    /** Parses `[MH] PCT:<0-100> <status>` lines emitted by install.sh into `(fraction, label)`. */
+    internal fun parseInstallStatus(logTail: String): Pair<Float, String> {
+        val lines = logTail.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        val pctMatch = lines.asReversed().firstNotNullOfOrNull { line -> pctMarkerRegex.find(line) }
+        if (pctMatch != null) {
+            val pct = (pctMatch.groupValues[1].toIntOrNull() ?: 0).coerceIn(0, 100) / 100f
+            val label = pctMatch.groupValues[2].trim().take(72).ifBlank { "Installing FreeLLMAPI…" }
+            return pct to label
+        }
+        val mhLine = lines.lastOrNull { it.startsWith("[MH]") }?.removePrefix("[MH]")?.trim()
+        val fallback = mhLine?.take(72)
+            ?: lines.lastOrNull()?.take(72)
+            ?: "Preparing FreeLLMAPI…"
+        return -1f to fallback
+    }
 
     @Synchronized
     fun refresh(context: Context) {
@@ -99,6 +118,7 @@ object FreeLlmApiController {
                 FreeLlmApiPhase.ERROR -> current.message
             },
             error = if (phase == FreeLlmApiPhase.ERROR) current.error else null,
+            progress = if (phase == FreeLlmApiPhase.INSTALLING) current.progress else -1f,
         )
     }
 
@@ -113,6 +133,7 @@ object FreeLlmApiController {
                     installed = isInstalled(context),
                     running = true,
                     message = "127.0.0.1:3001",
+                    progress = -1f,
                 ),
             )
         } else if (externalRunning) {
@@ -152,8 +173,8 @@ object FreeLlmApiController {
 
     suspend fun awaitUnifiedApiKey(
         context: Context,
-        attempts: Int = 8,
-        delayMs: Long = 300L,
+        attempts: Int = 10,
+        delayMs: Long = 220L,
     ): String? {
         repeat(attempts) { attempt ->
             readUnifiedApiKey(context)?.let { return it }
@@ -222,6 +243,7 @@ object FreeLlmApiController {
             running = false,
             message = "Starting…",
             error = null,
+            progress = -1f,
         )
         return generation
     }
@@ -235,6 +257,7 @@ object FreeLlmApiController {
             running = false,
             message = message,
             error = error,
+            progress = -1f,
         )
     }
 
@@ -273,13 +296,13 @@ class FreeLlmApiService : Service() {
 
     private fun beginInstall(autoStart: Boolean) {
         if (operationJob?.isActive == true || serverProcess?.isAlive == true) return
-        startForeground(NOTIFICATION_ID, notification("Preparing FreeLLMAPI…"))
+        startForeground(NOTIFICATION_ID, notification("Preparing FreeLLMAPI…", progress = 0.02f, indeterminate = true))
         acquireWakeLock()
         FreeLlmApiController.serviceActive = true
         val generation = FreeLlmApiController.currentGeneration()
         FreeLlmApiController.update(
             this,
-            FreeLlmApiSnapshot(phase = FreeLlmApiPhase.INSTALLING, message = "Checking runtime…"),
+            FreeLlmApiSnapshot(phase = FreeLlmApiPhase.INSTALLING, message = "Checking runtime…", progress = 0.02f),
         )
         operationJob = scope.launch {
             var installSucceeded = false
@@ -305,21 +328,31 @@ class FreeLlmApiService : Service() {
                     outputFile = log,
                 )
                 installProcess = process
+                var lastPct = 0.02f
                 withTimeout(INSTALL_TIMEOUT_MS) {
                     while (process.isAlive && isActive) {
-                        val liveStatus = latestInstallMarker(log)
+                        val (parsedPct, liveStatus) = FreeLlmApiController.parseInstallStatus(
+                            log.readFreeLlmApiTailText(4096),
+                        )
+                        if (parsedPct >= 0f) lastPct = maxOf(lastPct, parsedPct)
+                        val displayPct = if (parsedPct >= 0f) lastPct else -1f
                         FreeLlmApiController.update(
                             this@FreeLlmApiService,
                             FreeLlmApiSnapshot(
                                 phase = FreeLlmApiPhase.INSTALLING,
                                 message = liveStatus,
+                                progress = displayPct,
                             ),
                         )
-                        getSystemService(NotificationManager::class.java).notify(
+                        getSystemService(NotificationManager::class.java)?.notify(
                             NOTIFICATION_ID,
-                            notification(liveStatus),
+                            notification(
+                                detail = liveStatus,
+                                progress = displayPct,
+                                indeterminate = displayPct < 0f,
+                            ),
                         )
-                        delay(600)
+                        delay(450)
                     }
                 }
                 check(!process.isAlive) { "Install interrupted." }
@@ -341,6 +374,7 @@ class FreeLlmApiService : Service() {
                         phase = FreeLlmApiPhase.INSTALLED,
                         installed = true,
                         message = if (autoStart) "Starting server…" else "Ready",
+                        progress = 1f,
                     ),
                 )
                 if (!autoStart) {
@@ -375,26 +409,19 @@ class FreeLlmApiService : Service() {
 
     private fun beginStart() {
         if (serverProcess?.isAlive == true || operationJob?.isActive == true) return
-        startForeground(NOTIFICATION_ID, notification("Starting FreeLLMAPI…"))
+        startForeground(NOTIFICATION_ID, notification("Starting FreeLLMAPI…", indeterminate = true))
         acquireWakeLock()
         FreeLlmApiController.serviceActive = true
         val generation = FreeLlmApiController.currentGeneration()
         FreeLlmApiController.update(
             this,
-            FreeLlmApiSnapshot(phase = FreeLlmApiPhase.STARTING, message = "Starting…"),
+            FreeLlmApiSnapshot(phase = FreeLlmApiPhase.STARTING, message = "Starting…", progress = -1f),
         )
         operationJob = scope.launch {
             try {
                 if (isGatewayHealthy()) {
                     FreeLlmApiController.externalRunning = true
-                    runCatching {
-                        FreeLlmApiController.awaitUnifiedApiKey(this@FreeLlmApiService)
-                        if (!FreeLlmApiController.isAutoConnected(this@FreeLlmApiService) &&
-                            ApiKeyVault(this@FreeLlmApiService).get(ProviderKind.CUSTOM.name).isNullOrBlank()
-                        ) {
-                            FreeLlmApiController.autoConnectAgent(this@FreeLlmApiService)
-                        }
-                    }
+                    autoLinkAndSyncMcp()
                     FreeLlmApiController.update(
                         this@FreeLlmApiService,
                         FreeLlmApiSnapshot(
@@ -402,6 +429,7 @@ class FreeLlmApiService : Service() {
                             installed = FreeLlmApiController.isInstalled(this@FreeLlmApiService),
                             running = true,
                             message = "127.0.0.1:3001",
+                            progress = -1f,
                         ),
                     )
                     updateRunningNotification()
@@ -449,9 +477,9 @@ class FreeLlmApiService : Service() {
                         val elapsed = System.currentTimeMillis() - startTime
                         delay(
                             when {
-                                elapsed < 6_000L -> 150L
-                                elapsed < 20_000L -> 300L
-                                else -> 700L
+                                elapsed < 6_000L -> 120L
+                                elapsed < 20_000L -> 250L
+                                else -> 600L
                             },
                         )
                     }
@@ -464,14 +492,8 @@ class FreeLlmApiService : Service() {
                     "Start failed: $detail"
                 }
 
-                runCatching {
-                    FreeLlmApiController.awaitUnifiedApiKey(this@FreeLlmApiService)
-                    if (!FreeLlmApiController.isAutoConnected(this@FreeLlmApiService) &&
-                        ApiKeyVault(this@FreeLlmApiService).get(ProviderKind.CUSTOM.name).isNullOrBlank()
-                    ) {
-                        FreeLlmApiController.autoConnectAgent(this@FreeLlmApiService)
-                    }
-                }
+                autoLinkAndSyncMcp()
+
                 FreeLlmApiController.update(
                     this@FreeLlmApiService,
                     FreeLlmApiSnapshot(
@@ -479,6 +501,7 @@ class FreeLlmApiService : Service() {
                         installed = true,
                         running = true,
                         message = "127.0.0.1:3001",
+                        progress = -1f,
                     ),
                 )
                 updateRunningNotification()
@@ -524,6 +547,18 @@ class FreeLlmApiService : Service() {
         }
     }
 
+    private suspend fun autoLinkAndSyncMcp() {
+        runCatching {
+            FreeLlmApiController.awaitUnifiedApiKey(this@FreeLlmApiService)
+            if (!FreeLlmApiController.isAutoConnected(this@FreeLlmApiService) &&
+                ApiKeyVault(this@FreeLlmApiService).get(ProviderKind.CUSTOM.name).isNullOrBlank()
+            ) {
+                FreeLlmApiController.autoConnectAgent(this@FreeLlmApiService)
+            }
+        }
+        runCatching { ForgeMcpPluginManager.syncToRuntimes(this@FreeLlmApiService) }
+    }
+
     private fun stopGateway() {
         operationJob?.cancel(CancellationException("Stopped by user"))
         installProcess?.takeIf { it.isAlive }?.destroyForcibly()
@@ -537,15 +572,6 @@ class FreeLlmApiService : Service() {
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-    }
-
-    private fun latestInstallMarker(log: File): String {
-        val tail = log.readFreeLlmApiTailText(4096)
-        val lines = tail.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
-        val mhLine = lines.lastOrNull { it.startsWith("[MH]") }?.removePrefix("[MH]")?.trim()
-        return mhLine?.take(72)
-            ?: lines.lastOrNull()?.take(72)
-            ?: "Installing packages…"
     }
 
     private fun loadOrCreateEncryptionKey(): String {
@@ -565,13 +591,17 @@ class FreeLlmApiService : Service() {
     private fun isHealthy(): Boolean = isGatewayHealthy()
 
     private fun updateRunningNotification() {
-        getSystemService(NotificationManager::class.java).notify(
+        getSystemService(NotificationManager::class.java)?.notify(
             NOTIFICATION_ID,
             notification("Running · 127.0.0.1:3001"),
         )
     }
 
-    private fun notification(detail: String): Notification {
+    private fun notification(
+        detail: String,
+        progress: Float = -1f,
+        indeterminate: Boolean = false,
+    ): Notification {
         val openApp = PendingIntent.getActivity(
             this,
             201,
@@ -588,7 +618,7 @@ class FreeLlmApiService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("FreeLLMAPI · Forge")
+            .setContentTitle("FreeLLMAPI · Antigravity")
             .setContentText(detail)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
             .setContentIntent(openApp)
@@ -596,6 +626,12 @@ class FreeLlmApiService : Service() {
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .apply {
+                when {
+                    progress in 0f..1f -> setProgress(100, (progress * 100f).toInt().coerceIn(0, 100), false)
+                    indeterminate -> setProgress(0, 0, true)
+                }
+            }
             .addAction(0, "Stop", stop)
             .build()
     }
@@ -619,11 +655,11 @@ class FreeLlmApiService : Service() {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        getSystemService(NotificationManager::class.java).notify(RESULT_NOTIFICATION_ID, result)
+        getSystemService(NotificationManager::class.java)?.notify(RESULT_NOTIFICATION_ID, result)
     }
 
     private fun ensureNotificationChannel() {
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
                 "FreeLLMAPI gateway",
@@ -635,8 +671,8 @@ class FreeLlmApiService : Service() {
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.jarves.mh:freellmapi-gateway")
-            .apply { acquire(MAX_WAKE_LOCK_MS) }
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.jarves.mh:freellmapi-gateway")
+            ?.apply { acquire(MAX_WAKE_LOCK_MS) }
     }
 
     private fun releaseWakeLock() {
@@ -711,7 +747,7 @@ class FreeLlmApiService : Service() {
                     ) {
                         error(current.error ?: "FreeLLMAPI could not start.")
                     }
-                    delay(350)
+                    delay(300)
                 }
             }
         }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,7 +87,7 @@ import kotlinx.coroutines.withContext
 /**
  * Pure OLED black & white iOS Account & Live Quota sheet.
  * Displays real Antigravity `/usage` quota bars + reset countdowns (never model lists)
- * and one-tap failover to FreeLLMAPI tokens.
+ * and live determinate FreeLLMAPI installation/gateway telemetry.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,7 +125,6 @@ internal fun ForgeUsageSheet(
         (install.phase == ForgeInstallPhase.DOWNLOADING || install.phase == ForgeInstallPhase.EXTRACTING)
     val freeBusy = gateway.phase == FreeLlmApiPhase.INSTALLING || gateway.phase == FreeLlmApiPhase.STARTING
 
-    // Auto-probe live quota once when opening the sheet while signed in.
     LaunchedEffect(Unit) {
         if (runtime.agyReady && agySignedIn && !refreshingQuota) {
             val ageMs = System.currentTimeMillis() - agyReport.checkedAtMillis
@@ -249,7 +247,6 @@ internal fun ForgeUsageSheet(
                         }
                     }
 
-                    // Real quota bars (never model list!)
                     val quotaSummaryText = agyReport.quotaSummary?.takeIf { it.isNotBlank() }
                     if (agyReport.buckets.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -341,7 +338,7 @@ internal fun ForgeUsageSheet(
                 }
             }
 
-            // Session Usage Strip (strictly measured tokens)
+            // Session Usage Strip
             val latestUsage = state.activeTaskUsage.takeIf { state.isRunning && it.hasUsage } ?: state.lastTaskUsage
             GlassPanel(elevated = false, cornerRadius = 18.dp, contentPadding = 14.dp) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -364,8 +361,11 @@ internal fun ForgeUsageSheet(
                             Text("FreeLLMAPI", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                             Text(
                                 when {
+                                    gateway.phase == FreeLlmApiPhase.INSTALLING -> {
+                                        if (gateway.progress in 0f..1f) "${(gateway.progress * 100f).toInt()}% · ${gateway.message}"
+                                        else gateway.message
+                                    }
                                     freeReport.online -> "${freeReport.latencyMs}ms · ${freeReport.configuredProviderKeys} keys · ${freeReport.requests24h} reqs"
-                                    gateway.phase == FreeLlmApiPhase.INSTALLING -> gateway.message
                                     gatewayError != null -> gatewayError.take(80)
                                     gateway.installed -> "Ready · 127.0.0.1:3001"
                                     else -> "Local backup router"
@@ -385,11 +385,20 @@ internal fun ForgeUsageSheet(
                     }
 
                     if (freeBusy || switchingMode) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                            color = Color.White,
-                            trackColor = Color(0xFF2C2C2E),
-                        )
+                        if (gateway.phase == FreeLlmApiPhase.INSTALLING && gateway.progress in 0f..1f) {
+                            LinearProgressIndicator(
+                                progress = { gateway.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(3.5.dp).clip(CircleShape),
+                                color = Color.White,
+                                trackColor = Color(0xFF2C2C2E),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                color = Color.White,
+                                trackColor = Color(0xFF2C2C2E),
+                            )
+                        }
                     }
 
                     if (freeReport.models.isNotEmpty()) {

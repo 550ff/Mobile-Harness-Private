@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,9 +99,11 @@ import com.jarves.mh.BuildConfig
 import com.jarves.mh.model.ActivityItem
 import com.jarves.mh.model.AgentKind
 import com.jarves.mh.model.AndroidTemplate
+import com.jarves.mh.model.ChatAttachment
 import com.jarves.mh.model.ChatMessage
 import com.jarves.mh.model.DevStack
 import com.jarves.mh.model.Project
+import com.jarves.mh.model.ProjectChat
 import com.jarves.mh.runtime.AgyLiveUsageReport
 import com.jarves.mh.runtime.AgyQuotaHealth
 import com.jarves.mh.runtime.AntigravityAuthStatus
@@ -137,11 +138,10 @@ private data class PendingEnvPrompt(
 
 /**
  * Pure OLED black & white iOS Antigravity Studio shell (120Hz optimized):
- * - Minimal text, high-contrast B&W hierarchy, zero blue haze.
- * - Real live Antigravity `/usage` quota bars & reset timers.
- * - Automatic prompt-based environment provisioning (Android SDK / Python).
- * - One-tap embedded Web/PWA Preview + One-tap Native APK Build & Install.
- * - One-click switch between Google Account and FreeLLMAPI tokens.
+ * - Seamless in-place FreeLLMAPI install/boot/auto-link (keeps current workspace & chat intact).
+ * - Multi-chat switcher per project workspace (`ForgeChatsSheet`).
+ * - iOS-level `ForgeComposerBar` with Photos, Camera, Files, Workspace Upload, & Follow-up Queue.
+ * - Real live Antigravity `/usage` quota bars & automatic environment provisioning.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +160,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     var showPluginsSheet by rememberSaveable { mutableStateOf(false) }
     var showBuildSheet by rememberSaveable { mutableStateOf(false) }
     var showFilesSheet by rememberSaveable { mutableStateOf(false) }
+    var showChatsSheet by rememberSaveable { mutableStateOf(false) }
     var showSystemSheet by rememberSaveable { mutableStateOf(false) }
     var showShellSheet by rememberSaveable { mutableStateOf(false) }
     var showModelSheet by rememberSaveable { mutableStateOf(false) }
@@ -176,6 +177,9 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     var liveAgyModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var syncingModels by remember { mutableStateOf(false) }
     var switchingTokenMode by remember { mutableStateOf(false) }
+    var pendingSwitchToFreeLlm by rememberSaveable { mutableStateOf(false) }
+    var pendingFreeLlmModel by rememberSaveable { mutableStateOf<String?>(null) }
+    var freeSwitchStage by remember { mutableStateOf<String?>(null) }
     var refreshingQuota by remember { mutableStateOf(false) }
     var localAndroidDetected by remember { mutableStateOf(false) }
     var webPreviewRoot by remember { mutableStateOf<File?>(null) }
@@ -188,7 +192,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     var quotaBannerVisible by remember { mutableStateOf(false) }
     var lastOpenedAuthUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Automatic prompt-based environment provisioning state
     var pendingEnvPrompt by remember { mutableStateOf<PendingEnvPrompt?>(null) }
     var sawEnvInstalling by remember { mutableStateOf(false) }
 
@@ -202,6 +205,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         state.devStackInstalling != null ||
         state.androidBuildRunning ||
         switchingTokenMode ||
+        pendingSwitchToFreeLlm ||
         state.isRunning
 
     val usingFreeLlm = state.agentKind != AgentKind.ANTIGRAVITY
@@ -209,6 +213,9 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     val ghActive = plugins.github.enabled
     val isAndroidProject = state.androidProjectDetected || localAndroidDetected
     val androidToolsReady = DevStack.ANDROID in state.installedDevStacks
+    val activeChat = remember(state.projectChats, state.activeChatId) {
+        state.projectChats.firstOrNull { it.id == state.activeChatId }
+    }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -219,12 +226,18 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
+    // Silent background inspect, health probe, and auto-link when FreeLLM is already selected
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             ForgeRuntimeManager.inspect(context)
             FreeLlmApiController.refresh(context)
-            FreeLlmApiController.checkAndSyncHealth(context)
+            val healthy = FreeLlmApiController.checkAndSyncHealth(context)
             ForgeMcpPluginManager.syncToRuntimes(context)
+            if (healthy && !FreeLlmApiController.isAutoConnected(context) &&
+                state.agentKind != AgentKind.ANTIGRAVITY
+            ) {
+                FreeLlmApiController.autoConnectAgent(context)
+            }
         }
         freeUsageReport = ForgeUsageMonitor.probeFreeLlmUsage(context)
     }
@@ -357,11 +370,59 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         }
     }
 
+    suspend fun completeFreeLlmLinkAndSwitch(modelOverride: String?) {
+        freeSwitchStage = "Linking unified key…"
+        val liveFree = ForgeUsageMonitor.probeFreeLlmUsage(context)
+        freeUsageReport = liveFree
+        val chosenModel = modelOverride?.trim()?.takeIf(String::isNotEmpty)
+            ?: FreeLlmApiRuntimeConfig.preferredModelAlias(liveFree.models)
+
+        val (connectRes, rawKey) = withContext(Dispatchers.IO) {
+            FreeLlmApiController.awaitUnifiedApiKey(context, attempts = 12, delayMs = 250L)
+            val res = FreeLlmApiController.autoConnectAgent(context, modelOverride = chosenModel)
+            val key = FreeLlmApiController.readUnifiedApiKey(context)
+            ForgeMcpPluginManager.syncToRuntimes(context)
+            res to key
+        }
+        when (connectRes) {
+            is FreeLlmApiConnectResult.Connected -> {
+                viewModel.selectAgent(AgentKind.CLAUDE_CODE)
+                if (!rawKey.isNullOrBlank()) viewModel.finishOnboarding(connectRes.profile, rawKey)
+                toastText = "FreeLLM · ${connectRes.profile.model}"
+            }
+            is FreeLlmApiConnectResult.MissingKey -> {
+                showUsageSheet = true
+                toastText = "Open FreeLLM Keys once"
+            }
+            is FreeLlmApiConnectResult.Failed -> {
+                toastText = connectRes.reason.take(64)
+            }
+        }
+        pendingSwitchToFreeLlm = false
+        pendingFreeLlmModel = null
+        freeSwitchStage = null
+    }
+
+    // Automatically finish switching into FreeLLM the instant install+boot hits RUNNING
+    LaunchedEffect(gateway.phase, pendingSwitchToFreeLlm) {
+        if (pendingSwitchToFreeLlm && gateway.phase == FreeLlmApiPhase.RUNNING && !switchingTokenMode) {
+            switchingTokenMode = true
+            try {
+                completeFreeLlmLinkAndSwitch(pendingFreeLlmModel)
+            } finally {
+                switchingTokenMode = false
+            }
+        }
+    }
+
     fun switchToGoogleMode() {
         if (state.isRunning) {
             toastText = "Stop task first"
             return
         }
+        pendingSwitchToFreeLlm = false
+        pendingFreeLlmModel = null
+        freeSwitchStage = null
         quotaBannerVisible = false
         viewModel.selectAgent(AgentKind.ANTIGRAVITY)
         scope.launch { withContext(Dispatchers.IO) { ForgeMcpPluginManager.syncToRuntimes(context) } }
@@ -372,6 +433,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         }
     }
 
+    // Seamless in-place switch: installs runner + gateway + boots + links without leaving the chat
     fun switchToFreeLlmMode(modelOverride: String? = null) {
         if (switchingTokenMode) return
         if (state.isRunning) {
@@ -380,56 +442,35 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         }
         switchingTokenMode = true
         quotaBannerVisible = false
+        pendingFreeLlmModel = modelOverride
+        pendingSwitchToFreeLlm = true
+        freeSwitchStage = "Preparing FreeLLM…"
         scope.launch {
             try {
                 val rtStatus = withContext(Dispatchers.IO) { ForgeRuntimeManager.inspect(context) }
                 if (!rtStatus.claudeReady) {
-                    toastText = "Preparing runtime…"
+                    freeSwitchStage = "Installing FreeLLM runner…"
                     val installRes = ForgeRuntimeManager.installSingleAgent(context, AgentKind.CLAUDE_CODE)
                     if (installRes.isFailure) {
-                        toastText = installRes.exceptionOrNull()?.message?.take(64) ?: "Runtime setup failed"
+                        pendingSwitchToFreeLlm = false
+                        freeSwitchStage = null
+                        toastText = installRes.exceptionOrNull()?.message?.take(64) ?: "Runner setup failed"
                         return@launch
                     }
                     viewModel.retryStartup()
                 }
                 if (!FreeLlmApiController.isInstalled(context)) {
+                    freeSwitchStage = "Installing FreeLLMAPI…"
                     FreeLlmApiService.install(context, autoStart = true)
-                    showUsageSheet = true
-                    toastText = "Installing FreeLLM…"
+                    // Keep pendingSwitchToFreeLlm = true so LaunchedEffect auto-links once RUNNING!
                     return@launch
                 }
                 if (!withContext(Dispatchers.IO) { FreeLlmApiController.checkAndSyncHealth(context) }) {
-                    toastText = "Starting FreeLLM…"
-                    runCatching { FreeLlmApiService.ensureRunning(context) }.onFailure { err ->
-                        showUsageSheet = true
-                        toastText = err.message?.take(64) ?: "Could not start FreeLLM"
-                        return@launch
-                    }
+                    freeSwitchStage = "Starting FreeLLMAPI…"
+                    FreeLlmApiService.start(context)
+                    return@launch
                 }
-                val liveFree = ForgeUsageMonitor.probeFreeLlmUsage(context)
-                freeUsageReport = liveFree
-                val chosenModel = modelOverride?.trim()?.takeIf(String::isNotEmpty)
-                    ?: FreeLlmApiRuntimeConfig.preferredModelAlias(liveFree.models)
-
-                val (connectRes, rawKey) = withContext(Dispatchers.IO) {
-                    FreeLlmApiController.awaitUnifiedApiKey(context)
-                    val res = FreeLlmApiController.autoConnectAgent(context, modelOverride = chosenModel)
-                    val key = FreeLlmApiController.readUnifiedApiKey(context)
-                    ForgeMcpPluginManager.syncToRuntimes(context)
-                    res to key
-                }
-                when (connectRes) {
-                    is FreeLlmApiConnectResult.Connected -> {
-                        viewModel.selectAgent(AgentKind.CLAUDE_CODE)
-                        if (!rawKey.isNullOrBlank()) viewModel.finishOnboarding(connectRes.profile, rawKey)
-                        toastText = "FreeLLM · ${connectRes.profile.model}"
-                    }
-                    is FreeLlmApiConnectResult.MissingKey -> {
-                        showUsageSheet = true
-                        toastText = "Open FreeLLM Keys once"
-                    }
-                    is FreeLlmApiConnectResult.Failed -> toastText = connectRes.reason.take(64)
-                }
+                completeFreeLlmLinkAndSwitch(modelOverride)
             } finally {
                 switchingTokenMode = false
             }
@@ -449,28 +490,38 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         }
     }
 
-    fun sendNow(raw: String) {
-        val text = raw.trim()
-        if (text.isEmpty() || state.isRunning) return
-        input = ""
+    fun ensureActiveProject() {
         if (state.activeProject == null) {
             viewModel.createQuickProject()
+        }
+    }
+
+    fun sendNow(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty() && state.pendingAttachments.isEmpty()) return
+        input = ""
+        ensureActiveProject()
+        if (state.isRunning || state.androidBuildRunning) {
+            viewModel.sendPrompt(text)
+            return
         }
         val project = state.activeProject
         val rootDir = project?.let {
             ForgeWorkspaceIntel.resolveProjectRoot(context.filesDir, it.id, it.rootPath)
         }
-        val envPlan = ForgeAutoEnvironment.detectPromptRequirements(text, rootDir)
-        val missingStack = envPlan.requiredStack?.takeIf { it !in state.installedDevStacks }
-        if (missingStack != null && state.devStackInstalling == null) {
-            pendingEnvPrompt = PendingEnvPrompt(
-                prompt = text,
-                stack = missingStack,
-                label = envPlan.label ?: missingStack.label,
-            )
-            sawEnvInstalling = false
-            viewModel.installDevStack(missingStack)
-            return
+        if (text.isNotEmpty()) {
+            val envPlan = ForgeAutoEnvironment.detectPromptRequirements(text, rootDir)
+            val missingStack = envPlan.requiredStack?.takeIf { it !in state.installedDevStacks }
+            if (missingStack != null && state.devStackInstalling == null) {
+                pendingEnvPrompt = PendingEnvPrompt(
+                    prompt = text,
+                    stack = missingStack,
+                    label = envPlan.label ?: missingStack.label,
+                )
+                sawEnvInstalling = false
+                viewModel.installDevStack(missingStack)
+                return
+            }
         }
         viewModel.sendPrompt(text)
     }
@@ -568,6 +619,24 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         )
     }
 
+    if (showChatsSheet && state.activeProject != null) {
+        ForgeChatsSheet(
+            projectName = state.activeProject!!.name,
+            chats = state.projectChats,
+            activeChatId = state.activeChatId,
+            switchingEnabled = !state.isRunning,
+            onCreateChat = {
+                viewModel.createChat()
+                showChatsSheet = false
+            },
+            onSwitchChat = { chatId ->
+                viewModel.switchChat(chatId)
+                showChatsSheet = false
+            },
+            onDismiss = { showChatsSheet = false },
+        )
+    }
+
     if (showUsageSheet) {
         ForgeUsageSheet(
             state = state,
@@ -576,7 +645,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             freeReport = freeUsageReport,
             sessionTokensUsed = sessionTokensUsed,
             sessionTurns = sessionTurns,
-            switchingMode = switchingTokenMode,
+            switchingMode = switchingTokenMode || pendingSwitchToFreeLlm,
             refreshingQuota = refreshingQuota,
             onRefreshQuota = { refreshLiveUsageNow() },
             onSwitchToGoogle = { switchToGoogleMode() },
@@ -655,7 +724,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
             agyModels = liveAgyModels.ifEmpty { state.antigravityModels },
             freeModels = freeUsageReport.models,
             syncing = syncingModels,
-            switchingMode = switchingTokenMode,
+            switchingMode = switchingTokenMode || pendingSwitchToFreeLlm,
             onSync = { if (usingFreeLlm) refreshLiveUsageNow() else syncAgyModelsNow() },
             onPickAgyModel = {
                 viewModel.setAntigravityModel(it)
@@ -716,7 +785,8 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             leading = { Icon(Icons.Default.Add, null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 scope.launch { drawerState.close() }
-                                viewModel.createQuickProject()
+                                if (state.activeProject != null && !state.isRunning) viewModel.createChat()
+                                else viewModel.createQuickProject()
                             },
                         )
                         GlassActionPill(
@@ -815,6 +885,12 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
                     HorizontalDivider(color = ForgeGlass.Hairline)
 
+                    if (state.activeProject != null) {
+                        SidebarRow("Project Chats", "${state.projectChats.size}") {
+                            scope.launch { drawerState.close() }
+                            showChatsSheet = true
+                        }
+                    }
                     SidebarRow("Account & Quota", quotaChipLabel) {
                         scope.launch { drawerState.close() }
                         showUsageSheet = true
@@ -827,7 +903,16 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         scope.launch { drawerState.close() }
                         showBuildSheet = true
                     }
-                    SidebarRow("FreeLLMAPI", if (gateway.running) "Live" else if (gateway.installed) "Ready" else "Install") {
+                    SidebarRow(
+                        "FreeLLMAPI",
+                        when {
+                            gateway.phase == FreeLlmApiPhase.INSTALLING && gateway.progress in 0f..1f ->
+                                "${(gateway.progress * 100f).toInt()}%"
+                            gateway.running -> "Live"
+                            gateway.installed -> "Ready"
+                            else -> "Install"
+                        },
+                    ) {
                         scope.launch { drawerState.close() }
                         showUsageSheet = true
                     }
@@ -870,7 +955,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                // Minimal Pure B&W Top Bar
+                // Minimal Pure B&W Top Bar (tap title to switch/create project chats)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -880,16 +965,37 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     IconButton(onClick = { scope.launch { drawerState.open() } }, modifier = Modifier.size(38.dp)) {
                         Icon(Icons.Default.Menu, "Menu", tint = Color.White, modifier = Modifier.size(21.dp))
                     }
-                    Text(
-                        state.activeProject?.name ?: "Antigravity",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.2).sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 6.dp),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = state.activeProject != null) { showChatsSheet = true }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                state.activeProject?.name ?: "Antigravity",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (state.activeProject != null) {
+                                Icon(Icons.Default.KeyboardArrowDown, "Chats", tint = ForgeGlass.Muted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                        if (state.activeProject != null && activeChat != null) {
+                            Text(
+                                if (state.projectChats.size > 1) "${activeChat.title} · ${state.projectChats.size} chats" else activeChat.title,
+                                fontSize = 10.5.sp,
+                                color = ForgeGlass.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
 
                     // Live Quota Pill
                     val quotaExhausted = agyUsageReport.health == AgyQuotaHealth.EXHAUSTED && !usingFreeLlm
@@ -1008,7 +1114,9 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     }
 
                     items(state.messages, key = { it.id }) { msg ->
-                        MinimalMessageRow(msg)
+                        MinimalMessageRow(msg) { attachment ->
+                            viewModel.openChatAttachment(attachment)
+                        }
                     }
 
                     if (state.isRunning) {
@@ -1018,7 +1126,92 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     }
                 }
 
-                // Automatic Environment Setup Banner (triggers when prompt needs Android SDK / Python)
+                // Inline In-Place FreeLLMAPI Setup / Auto-Link Banner (never kicks user out of chat!)
+                val showFreeLlmBanner = pendingSwitchToFreeLlm ||
+                    gateway.phase == FreeLlmApiPhase.INSTALLING ||
+                    gateway.phase == FreeLlmApiPhase.STARTING
+                AnimatedVisibility(visible = showFreeLlmBanner) {
+                    val isErr = gateway.phase == FreeLlmApiPhase.ERROR
+                    val pct = gateway.progress
+                    GlassPanel(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        cornerRadius = 18.dp,
+                        elevated = true,
+                        accentRim = Color.White,
+                        contentPadding = 12.dp,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    when {
+                                        isErr -> "FreeLLM setup failed"
+                                        gateway.phase == FreeLlmApiPhase.INSTALLING -> gateway.message
+                                        gateway.phase == FreeLlmApiPhase.STARTING -> "Starting FreeLLMAPI…"
+                                        else -> freeSwitchStage ?: "Preparing FreeLLM…"
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (!isErr && pct in 0f..1f) {
+                                    Text(
+                                        "${(pct * 100f).toInt()}%",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
+                                }
+                                Text(
+                                    "Logs",
+                                    fontSize = 11.5.sp,
+                                    color = ForgeGlass.Muted,
+                                    modifier = Modifier.clickable { showUsageSheet = true },
+                                )
+                                if (isErr) {
+                                    GlassChip("Retry", true) { switchToFreeLlmMode(pendingFreeLlmModel) }
+                                } else {
+                                    Text(
+                                        "Cancel",
+                                        fontSize = 11.5.sp,
+                                        color = ForgeGlass.Muted,
+                                        modifier = Modifier.clickable {
+                                            pendingSwitchToFreeLlm = false
+                                            pendingFreeLlmModel = null
+                                            freeSwitchStage = null
+                                            FreeLlmApiService.stop(context)
+                                        },
+                                    )
+                                }
+                            }
+                            if (!isErr) {
+                                if (pct in 0f..1f) {
+                                    LinearProgressIndicator(
+                                        progress = { pct.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                        color = Color.White,
+                                        trackColor = Color(0xFF2C2C2E),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                        color = Color.White,
+                                        trackColor = Color(0xFF2C2C2E),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Automatic Environment Setup Banner
                 AnimatedVisibility(visible = pendingEnvPrompt != null) {
                     val pending = pendingEnvPrompt
                     if (pending != null) {
@@ -1074,7 +1267,7 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 }
 
                 // Instant Quota Failover Banner
-                AnimatedVisibility(visible = quotaBannerVisible && !usingFreeLlm) {
+                AnimatedVisibility(visible = quotaBannerVisible && !usingFreeLlm && !pendingSwitchToFreeLlm) {
                     GlassPanel(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         cornerRadius = 18.dp,
@@ -1117,80 +1310,56 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     }
                 }
 
-                // Minimal Pure B&W Composer
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(ForgeGlass.GlassHigh)
-                        .border(0.8.dp, ForgeGlass.Hairline, RoundedCornerShape(26.dp))
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        textStyle = TextStyle(color = Color.White, fontSize = 15.5.sp, lineHeight = 21.sp),
-                        cursorBrush = SolidColor(Color.White),
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-                        decorationBox = { inner ->
-                            if (input.isEmpty()) {
-                                Text("Build anything…", fontSize = 15.5.sp, color = ForgeGlass.Subtle)
-                            }
-                            inner()
-                        },
-                    )
-
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        GlassChip(
-                            label = if (switchingTokenMode) "…" else if (usingFreeLlm) "FreeLLM" else "Google",
-                            selected = usingFreeLlm,
-                        ) {
-                            if (usingFreeLlm) switchToGoogleMode() else switchToFreeLlmMode(null)
+                // iOS-level Frosted Composer with Attach Sheet, Pending Files, Follow-up Queue & Accessory Bar
+                ForgeComposerBar(
+                    input = input,
+                    onInputChange = { input = it },
+                    isRunning = state.isRunning,
+                    androidBuildRunning = state.androidBuildRunning,
+                    usingFreeLlm = usingFreeLlm,
+                    switchingMode = switchingTokenMode || pendingSwitchToFreeLlm,
+                    agyEffort = state.antigravityEffort,
+                    hasActiveProject = state.activeProject != null,
+                    githubActive = ghActive,
+                    isAndroidProject = isAndroidProject,
+                    hasWebPreview = webPreviewRoot != null,
+                    pendingAttachments = state.pendingAttachments,
+                    queuedFollowUps = state.queuedFollowUps,
+                    onEnsureActiveProject = { ensureActiveProject() },
+                    onSend = { sendNow(it) },
+                    onStop = { viewModel.stopTask() },
+                    onAddChatAttachments = { uris ->
+                        ensureActiveProject()
+                        viewModel.addChatAttachments(uris)
+                    },
+                    onUploadToWorkspace = { uris ->
+                        ensureActiveProject()
+                        viewModel.uploadToWorkspace("", uris)
+                    },
+                    onRemoveAttachment = { viewModel.removePendingAttachment(it) },
+                    onOpenAttachment = { viewModel.openChatAttachment(it) },
+                    onSteerFollowUp = { viewModel.steerQueuedFollowUp(it) },
+                    onRemoveFollowUp = { viewModel.removeQueuedFollowUp(it) },
+                    onToggleTokenMode = {
+                        if (usingFreeLlm) switchToGoogleMode() else switchToFreeLlmMode(null)
+                    },
+                    onCycleEffort = {
+                        val nextEffort = when (state.antigravityEffort) {
+                            "low" -> "medium"
+                            "medium" -> "high"
+                            else -> "low"
                         }
-                        Spacer(Modifier.width(6.dp))
-                        if (!usingFreeLlm) {
-                            val nextEffort = when (state.antigravityEffort) {
-                                "low" -> "medium"
-                                "medium" -> "high"
-                                else -> "low"
-                            }
-                            GlassChip(state.antigravityEffort.ifBlank { "med" }, false) {
-                                viewModel.setAntigravityEffort(nextEffort)
-                            }
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        if (state.activeProject != null) {
-                            IconButton(onClick = { showFilesSheet = true }, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Default.Folder, "Files", tint = ForgeGlass.Muted, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        IconButton(onClick = { showShellSheet = true }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.Terminal, "Shell", tint = ForgeGlass.Muted, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .glassPress(enabled = state.isRunning || input.isNotBlank()) {
-                                    if (state.isRunning) viewModel.stopTask()
-                                    else sendNow(input)
-                                }
-                                .clip(CircleShape)
-                                .background(if (state.isRunning || input.isNotBlank()) Color.White else Color(0xFF2C2C2E)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (state.isRunning) Icons.Default.Stop else Icons.Default.ArrowUpward,
-                                contentDescription = if (state.isRunning) "Stop" else "Send",
-                                tint = if (state.isRunning || input.isNotBlank()) Color.Black else ForgeGlass.Subtle,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
+                        viewModel.setAntigravityEffort(nextEffort)
+                    },
+                    onOpenFiles = { showFilesSheet = true },
+                    onOpenGitHub = { showPluginsSheet = true },
+                    onOpenShell = { showShellSheet = true },
+                    onOpenChats = { showChatsSheet = true },
+                    onNewChat = { viewModel.createChat() },
+                    onOpenPreview = { showWebPreview = true },
+                    onOpenBuild = { showBuildSheet = true },
+                    onToast = { toastText = it },
+                )
             }
 
             AnimatedVisibility(
@@ -1218,20 +1387,43 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun MinimalMessageRow(msg: ChatMessage) {
+private fun MinimalMessageRow(
+    msg: ChatMessage,
+    onOpenAttachment: (ChatAttachment) -> Unit,
+) {
     val text = msg.text.trim()
-    if (text.isEmpty()) return
+    if (text.isEmpty() && msg.attachments.isEmpty()) return
     if (msg.fromUser) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.86f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White)
-                    .padding(horizontal = 15.dp, vertical = 11.dp),
-            ) {
-                SelectionContainer {
-                    Text(text = text, fontSize = 14.5.sp, lineHeight = 20.sp, color = Color.Black)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (text.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                ) {
+                    SelectionContainer {
+                        Text(text = text, fontSize = 14.5.sp, lineHeight = 20.sp, color = Color.Black)
+                    }
+                }
+            }
+            if (msg.attachments.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    msg.attachments.forEach { attachment ->
+                        ForgeAttachmentChip(
+                            attachment = attachment,
+                            onOpen = { onOpenAttachment(attachment) },
+                            onRemove = null,
+                        )
+                    }
                 }
             }
         }
@@ -1244,6 +1436,93 @@ private fun MinimalMessageRow(msg: ChatMessage) {
                 color = Color(0xFFF2F2F7),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ForgeChatsSheet(
+    projectName: String,
+    chats: List<ProjectChat>,
+    activeChatId: String?,
+    switchingEnabled: Boolean,
+    onCreateChat: () -> Unit,
+    onSwitchChat: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = ForgeGlass.SheetBg,
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Chats", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(projectName, fontSize = 12.sp, color = ForgeGlass.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Close, "Close", tint = ForgeGlass.Muted, modifier = Modifier.size(18.dp))
+                }
+            }
+            GlassActionPill(
+                label = "New Chat",
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                height = 44.dp,
+                enabled = switchingEnabled,
+                leading = { Icon(Icons.Default.Add, null, tint = Color.Black, modifier = Modifier.size(17.dp)) },
+                onClick = onCreateChat,
+            )
+            if (!switchingEnabled) {
+                Text("Stop the running task before switching threads.", fontSize = 11.5.sp, color = ForgeGlass.Muted)
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(chats.sortedByDescending { it.updatedAtMillis }, key = { it.id }) { chat ->
+                    val active = chat.id == activeChatId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassPress(enabled = switchingEnabled || active, pressedScale = 0.985f) {
+                                if (!active) onSwitchChat(chat.id) else onDismiss()
+                            }
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) Color.White else ForgeGlass.GlassHigh)
+                            .border(0.7.dp, if (active) Color.White else ForgeGlass.Hairline, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            chat.title,
+                            fontSize = 14.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) Color.Black else Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (active) {
+                            Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
         }
     }
 }
