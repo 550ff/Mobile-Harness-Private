@@ -250,7 +250,7 @@ internal fun ForgeUsageSheet(
                     }
 
                     // Real quota bars (never model list!)
-                    val quotaSummaryText = agyReport.quotaSummary?.takeIf(String::isNotBlank)
+                    val quotaSummaryText = agyReport.quotaSummary?.takeIf { it.isNotBlank() }
                     if (agyReport.buckets.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             agyReport.buckets.forEach { bucket ->

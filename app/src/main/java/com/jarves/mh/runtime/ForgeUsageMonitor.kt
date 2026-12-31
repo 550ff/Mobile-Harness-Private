@@ -6,6 +6,7 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -130,9 +131,9 @@ internal object ForgeUsageMonitor {
             val unwrapped = unwrapQuotaRoot(obj)
             val buckets = extractBuckets(unwrapped, nowMillis)
             val plan = listOf("plan", "tier", "plan_name", "subscription", "license")
-                .firstNotNullOfOrNull { key -> unwrapped.optString(key).takeIf(String::isNotBlank) }
+                .firstNotNullOfOrNull { key -> unwrapped.optNonBlank(key) }
                 ?: listOf("plan", "tier", "plan_name", "subscription")
-                    .firstNotNullOfOrNull { key -> obj.optString(key).takeIf(String::isNotBlank) }
+                    .firstNotNullOfOrNull { key -> obj.optNonBlank(key) }
             val jsonEmail = extractEmail(unwrapped.toString()) ?: email
 
             if (buckets.isNotEmpty()) {
@@ -162,7 +163,7 @@ internal object ForgeUsageMonitor {
 
             // Handle `agy -p "/usage" --output-format json` where `response` contains formatted text.
             val embeddedText = listOf("response", "text", "output", "message")
-                .firstNotNullOfOrNull { key -> unwrapped.optString(key).takeIf(String::isNotBlank) }
+                .firstNotNullOfOrNull { key -> unwrapped.optNonBlank(key) }
             if (embeddedText != null) {
                 val fromText = parsePlainTextQuota(embeddedText, jsonEmail, plan, nowMillis)
                 if (fromText != null) return fromText.copy(source = "agy-slash-usage")
@@ -232,9 +233,6 @@ internal object ForgeUsageMonitor {
         val workspace = File(context.filesDir, "workspaces/antigravity-usage").apply { mkdirs() }
         val log = File(context.cacheDir, "agy-usage-${System.nanoTime()}.log")
         try {
-            // 1. Prefer zero-token `agy usage --json` (CLI v1.5.22+).
-            // 2. Fall back to `agy -p "/usage" --output-format json --print-timeout 20s` (CLI v1.5.20+).
-            // 3. Never dump `agy models` output as quota.
             val script = """
                 export AGY_CLI_DISABLE_AUTO_UPDATE=true
                 AGY="${RuntimeInstaller.AGY_GUEST_PATH}"
@@ -378,7 +376,6 @@ internal object ForgeUsageMonitor {
             parseBucketArray(arr, nowMillis, result)
         }
         if (result.isEmpty()) {
-            // Handle object-map format, e.g. {"gemini": {"5h": {...}, "weekly": {...}}}
             val keys = root.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
@@ -399,7 +396,7 @@ internal object ForgeUsageMonitor {
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             val rawName = listOf("label", "name", "display_name", "displayName", "group", "model_group", "model", "id")
-                .firstNotNullOfOrNull { key -> item.optString(key).takeIf(String::isNotBlank) }
+                .firstNotNullOfOrNull { key -> item.optNonBlank(key) }
                 ?: "Quota ${i + 1}"
             parseBucketObject(rawName, item, nowMillis)?.let { out += it }
         }
@@ -430,22 +427,22 @@ internal object ForgeUsageMonitor {
         }
 
         val pct = when {
-            !remainingPercentRaw.isNaN() -> remainingPercentRaw.toInt()
-            !remainingFraction.isNaN() -> (remainingFraction * 100.0).toInt()
-            !usedPercent.isNaN() -> (100.0 - usedPercent).toInt()
-            !usedFraction.isNaN() -> ((1.0 - usedFraction) * 100.0).toInt()
+            remainingPercentRaw.isFinite() -> remainingPercentRaw.roundToInt()
+            remainingFraction.isFinite() -> (remainingFraction * 100.0).roundToInt()
+            usedPercent.isFinite() -> (100.0 - usedPercent).roundToInt()
+            usedFraction.isFinite() -> ((1.0 - usedFraction) * 100.0).roundToInt()
             else -> return null
         }.coerceIn(0, 100)
 
         val resetIso = listOf("reset_time", "resetTime", "resets_at", "resetsAt", "reset_at", "resetAt")
-            .firstNotNullOfOrNull { key -> item.optString(key).takeIf(String::isNotBlank) }
+            .firstNotNullOfOrNull { key -> item.optNonBlank(key) }
         val explicitWindow = listOf("window", "period", "bucket_type", "bucketType")
-            .firstNotNullOfOrNull { key -> item.optString(key).takeIf(String::isNotBlank) }
+            .firstNotNullOfOrNull { key -> item.optNonBlank(key) }
 
         val (cleanLabel, derivedWindow) = formatBucketNameAndWindow(rawName, explicitWindow)
         val resetCountdown = formatResetCountdown(resetIso, nowMillis)
             ?: listOf("reset_in", "resetIn")
-                .firstNotNullOfOrNull { key -> item.optString(key).takeIf(String::isNotBlank) }
+                .firstNotNullOfOrNull { key -> item.optNonBlank(key) }
 
         return AgyQuotaBucket(
             id = "${cleanLabel.lowercase(Locale.US)}-${derivedWindow.lowercase(Locale.US)}",
@@ -480,7 +477,8 @@ internal object ForgeUsageMonitor {
             "week" in winSrc || "7d" in winSrc -> "Weekly"
             "day" in winSrc || "24h" in winSrc || "daily" in winSrc -> "Daily"
             "month" in winSrc || "30d" in winSrc -> "Monthly"
-            !explicitWindow.isNullOrBlank() -> explicitWindow.replaceFirstChar { it.uppercase(Locale.US) }.take(12)
+            explicitWindow != null && explicitWindow.isNotBlank() ->
+                explicitWindow.replaceFirstChar { it.uppercase(Locale.US) }.take(12)
             else -> "Limit"
         }
         return label to window
@@ -547,6 +545,11 @@ internal object ForgeUsageMonitor {
             )
         }
         return list.distinctBy { "${it.label}|${it.windowLabel}" }.take(8)
+    }
+
+    private fun JSONObject.optNonBlank(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key, "").trim().ifEmpty { null }
     }
 
     private fun inspectFreeLlmDatabase(context: Context): Pair<Int, Int> {
