@@ -194,24 +194,24 @@ internal fun ForgePluginsSheet(
                         onCheckedChange = { checked ->
                             if (checked && !snap.github.hasToken && patInput.isBlank()) {
                                 onToast("Paste a GitHub token first")
-                                return@Switch
-                            }
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    ForgeMcpPluginManager.saveGitHubPlugin(
-                                        context = context,
-                                        tokenInput = patInput.ifBlank { null },
-                                        enabled = checked,
-                                        readonly = readonly,
-                                        toolsets = toolsets,
-                                        enableAgy = enableAgy,
-                                        enableClaude = enableClaude,
-                                    )
+                            } else {
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        ForgeMcpPluginManager.saveGitHubPlugin(
+                                            context = context,
+                                            tokenInput = patInput.ifBlank { null },
+                                            enabled = checked,
+                                            readonly = readonly,
+                                            toolsets = toolsets,
+                                            enableAgy = enableAgy,
+                                            enableClaude = enableClaude,
+                                        )
+                                    }
+                                    res.onSuccess {
+                                        patInput = ""
+                                        onToast(if (checked) "GitHub MCP enabled" else "GitHub MCP paused")
+                                    }.onFailure { onToast(it.message?.take(60) ?: "Failed") }
                                 }
-                                res.onSuccess {
-                                    patInput = ""
-                                    onToast(if (checked) "GitHub MCP enabled" else "GitHub MCP paused")
-                                }.onFailure { onToast(it.message?.take(60) ?: "Failed") }
                             }
                         },
                         colors = SwitchDefaults.colors(
@@ -332,9 +332,9 @@ internal fun ForgePluginsSheet(
                             color = if (result.ok) IdeGreen else IdeRed,
                         )
                         if (result.tools.isNotEmpty()) {
+                            val extra = if (result.tools.size > 14) " +${result.tools.size - 14} more" else ""
                             Text(
-                                result.tools.take(14).joinToString(", ") +
-                                    if (result.tools.size > 14) " +${result.tools.size - 14} more" else "",
+                                result.tools.take(14).joinToString(", ") + extra,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
                                 color = IdeMuted,
@@ -543,12 +543,13 @@ internal fun ForgePluginsSheet(
                             }
                             IconButton(
                                 onClick = {
-                                    if (isTesting) return@IconButton
-                                    testingCustom = srv.name
-                                    scope.launch {
-                                        val res = ForgeMcpPluginManager.testCustomServer(srv)
-                                        customProbes = customProbes + (srv.name to res)
-                                        testingCustom = null
+                                    if (!isTesting) {
+                                        testingCustom = srv.name
+                                        scope.launch {
+                                            val res = ForgeMcpPluginManager.testCustomServer(srv)
+                                            customProbes = customProbes + (srv.name to res)
+                                            testingCustom = null
+                                        }
                                     }
                                 },
                                 modifier = Modifier.size(30.dp),

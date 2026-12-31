@@ -3,6 +3,7 @@ package com.jarves.mh.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -169,6 +170,10 @@ fun ForgeAppShell(viewModel: MainViewModel) {
         gateway.phase == FreeLlmApiPhase.STARTING ||
         state.isRunning
 
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
     DisposableEffect(anyBusy) {
         view.keepScreenOn = anyBusy
         onDispose { view.keepScreenOn = false }
@@ -252,7 +257,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
     val ghActive = plugins.github.enabled
     val agySignedIn = state.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN
 
-    // Rename / Delete session dialog
     manageProject?.let { target ->
         AlertDialog(
             onDismissRequest = { manageProject = null },
@@ -378,7 +382,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // Brand + New Session
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -423,7 +426,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         Text("New session", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
                     }
 
-                    // Search sessions
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -510,7 +512,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
 
                     HorizontalDivider(color = IdeBorder)
 
-                    // Direct Plugins section (GitHub MCP, no clone!)
                     Text("Plugins", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = IdeMuted, modifier = Modifier.padding(start = 4.dp))
                     SidebarStatusRow(
                         label = "GitHub MCP",
@@ -526,7 +527,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         },
                     )
 
-                    // Engines section
                     Text("Engines", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = IdeMuted, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
                     SidebarStatusRow(
                         label = "Antigravity",
@@ -622,7 +622,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Ultra-clean Claude Code / Antigravity PC Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -652,7 +651,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             )
                         }
                     }
-                    // Model Selector Pill
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -682,7 +680,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 }
                 HorizontalDivider(color = IdeBorder.copy(alpha = 0.65f))
 
-                // Main Agent Conversation Canvas
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -832,7 +829,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     }
                 }
 
-                // Compact Pending Changes Bar (only when local files changed)
                 if (state.changes.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -853,7 +849,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                     }
                 }
 
-                // Desktop-Grade IDE Composer Box
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -887,7 +882,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Direct GitHub MCP Plugin pill
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -913,7 +907,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                             )
                         }
                         Spacer(Modifier.width(6.dp))
-                        // Reasoning Effort cycle pill (AGY)
                         if (state.agentKind == AgentKind.ANTIGRAVITY) {
                             val nextEffort = when (state.antigravityEffort) {
                                 "low" -> "medium"
@@ -966,7 +959,6 @@ fun ForgeAppShell(viewModel: MainViewModel) {
                 }
             }
 
-            // Minimal Toast Pill
             AnimatedVisibility(
                 visible = !toastText.isNullOrBlank(),
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 60.dp, start = 20.dp, end = 20.dp),
@@ -1593,25 +1585,30 @@ private fun ForgeShellSheet(
             }
             val scroll = rememberScrollState()
             LaunchedEffect(lines.size) { scroll.scrollTo(scroll.maxValue) }
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(IdeBg)
-                        .border(1.dp, IdeBorder, RoundedCornerShape(12.dp))
-                        .verticalScroll(scroll)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (lines.isEmpty()) {
-                        Text("$ ready", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = IdeMuted)
-                    } else {
-                        lines.forEach { entry ->
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("$ ${entry.cmd}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = IdeText)
-                                if (entry.out.isNotBlank()) Text(entry.out, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = IdeMuted)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(IdeBg)
+                    .border(1.dp, IdeBorder, RoundedCornerShape(12.dp)),
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scroll)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (lines.isEmpty()) {
+                            Text("$ ready", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = IdeMuted)
+                        } else {
+                            lines.forEach { entry ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("$ ${entry.cmd}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = IdeText)
+                                    if (entry.out.isNotBlank()) Text(entry.out, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = IdeMuted)
+                                }
                             }
                         }
                     }

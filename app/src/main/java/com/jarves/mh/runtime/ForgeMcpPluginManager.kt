@@ -257,7 +257,6 @@ internal object ForgeMcpPluginManager {
         if (!probe.ok) {
             return@withContext probe.copy(login = login, latencyMs = elapsedMs)
         }
-        // Persist latest verified login + tool count when saving an existing token
         synchronized(lock) {
             val current = loadLocked(context)
             if (current.github.hasToken && (tokenOverride.isNullOrBlank() || tokenOverride.trim() == getGitHubToken(context))) {
@@ -274,7 +273,7 @@ internal object ForgeMcpPluginManager {
 
     suspend fun testCustomServer(server: ForgeCustomMcpServer): ForgeMcpProbeResult = withContext(Dispatchers.IO) {
         val startNs = System.nanoTime()
-        val headers = buildMap {
+        val headers = buildMap<String, String> {
             if (server.bearerToken.isNotBlank()) put("Authorization", "Bearer ${server.bearerToken.trim()}")
         }
         val res = probeRemoteHttpMcp(server.url, headers)
@@ -301,7 +300,7 @@ internal object ForgeMcpPluginManager {
         }
     }.getOrNull()
 
-    /** Direct Kotlin Streamable HTTP MCP handshake (initialize → notifications/initialized → tools/list). */
+    /** Direct Kotlin Streamable HTTP MCP handshake (initialize -> notifications/initialized -> tools/list). */
     internal fun probeRemoteHttpMcp(
         endpoint: String,
         customHeaders: Map<String, String>,
@@ -394,11 +393,12 @@ internal object ForgeMcpPluginManager {
                 .put("params", JSONObject())
                 .toString()
             val toolsResp = postRpc(toolsPayload, expectReply = true)
-            val toolNames = buildList {
+            val toolNames = buildList<String> {
                 val arr = toolsResp?.optJSONObject("result")?.optJSONArray("tools")
                 if (arr != null) {
                     for (i in 0 until minOf(arr.length(), 150)) {
-                        arr.optJSONObject(i)?.optString("name")?.takeIf(String::isNotBlank)?.let(::add)
+                        val toolName = arr.optJSONObject(i)?.optString("name").orEmpty()
+                        if (toolName.isNotBlank()) add(toolName)
                     }
                 }
             }
@@ -498,10 +498,11 @@ internal object ForgeMcpPluginManager {
             val json = JSONObject(String(Base64.getDecoder().decode(encoded), Charsets.UTF_8))
             val ghObj = json.optJSONObject("github")
             val toolsetsArr = ghObj?.optJSONArray("toolsets")
-            val toolsets = buildSet {
+            val toolsets = buildSet<String> {
                 if (toolsetsArr != null) {
                     for (i in 0 until toolsetsArr.length()) {
-                        toolsetsArr.optString(i).takeIf(String::isNotBlank)?.let(::add)
+                        val value = toolsetsArr.optString(i)
+                        if (value.isNotBlank()) add(value)
                     }
                 }
             }.ifEmpty { setOf("repos", "issues", "pull_requests", "actions") }
@@ -516,7 +517,7 @@ internal object ForgeMcpPluginManager {
                 hasToken = hasToken,
             )
             val customArr = json.optJSONArray("custom")
-            val custom = buildList {
+            val custom = buildList<ForgeCustomMcpServer> {
                 if (customArr != null) {
                     for (i in 0 until customArr.length()) {
                         val item = customArr.optJSONObject(i) ?: continue
@@ -587,12 +588,12 @@ internal object ForgeMcpPluginManager {
         if (!rootfs.isDirectory) return false to false
 
         val token = runCatching { ApiKeyVault(context).get(VAULT_GITHUB_PAT)?.trim() }.getOrNull().orEmpty()
-        val pruneKeys = buildSet {
+        val pruneKeys = buildSet<String> {
             add(GITHUB_MCP_SERVER_ID)
             custom.forEach { add(it.name) }
         }
 
-        // Antigravity CLI global MCP config (write to both modern & legacy paths so 1.5.20+ always picks it up)
+        // Antigravity CLI global MCP config (write to both modern & legacy paths so 1.5.20+ picks it up)
         val agyServers = linkedMapOf<String, JSONObject>()
         if (github.enabled && github.enableAgy && token.isNotEmpty()) {
             agyServers[GITHUB_MCP_SERVER_ID] = buildGitHubMcpEntry(
