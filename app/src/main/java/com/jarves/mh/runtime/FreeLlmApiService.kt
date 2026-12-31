@@ -153,7 +153,7 @@ object FreeLlmApiController {
     suspend fun awaitUnifiedApiKey(
         context: Context,
         attempts: Int = 8,
-        delayMs: Long = 350L,
+        delayMs: Long = 300L,
     ): String? {
         repeat(attempts) { attempt ->
             readUnifiedApiKey(context)?.let { return it }
@@ -319,7 +319,7 @@ class FreeLlmApiService : Service() {
                             NOTIFICATION_ID,
                             notification(liveStatus),
                         )
-                        delay(800)
+                        delay(600)
                     }
                 }
                 check(!process.isAlive) { "Install interrupted." }
@@ -422,9 +422,11 @@ class FreeLlmApiService : Service() {
                     NODE_BIN="$(command -v node || true)"
                     if [ -z "${'$'}NODE_BIN" ] && [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node; fi
                     if [ -z "${'$'}NODE_BIN" ]; then echo "Node.js binary missing" >&2; exit 127; fi
-                    mkdir -p /workspace/data
+                    mkdir -p /workspace/data /workspace/.node-compile-cache
                     chmod 700 /workspace/data 2>/dev/null || true
-                    echo "[MH] Booting Node ${'$'}("${'$'}NODE_BIN" -v)"
+                    export NODE_COMPILE_CACHE=/workspace/.node-compile-cache
+                    export NODE_OPTIONS="--no-warnings --max-old-space-size=512"
+                    echo "[MH] Booting Node ${'$'}("${'$'}NODE_BIN" -v) (compile cache enabled)"
                     exec "${'$'}NODE_BIN" /workspace/freellmapi/server/dist/index.js
                 """.trimIndent()
                 val process = installer.process(
@@ -447,9 +449,9 @@ class FreeLlmApiService : Service() {
                         val elapsed = System.currentTimeMillis() - startTime
                         delay(
                             when {
-                                elapsed < 10_000L -> 250L
-                                elapsed < 30_000L -> 500L
-                                else -> 1_000L
+                                elapsed < 6_000L -> 150L
+                                elapsed < 20_000L -> 300L
+                                else -> 700L
                             },
                         )
                     }
@@ -709,7 +711,7 @@ class FreeLlmApiService : Service() {
                     ) {
                         error(current.error ?: "FreeLLMAPI could not start.")
                     }
-                    delay(400)
+                    delay(350)
                 }
             }
         }
@@ -717,8 +719,8 @@ class FreeLlmApiService : Service() {
         internal fun isGatewayHealthy(): Boolean = runCatching {
             val connection = URL(FreeLlmApiRuntimeConfig.API_URL + FreeLlmApiRuntimeConfig.HEALTH_PATH)
                 .openConnection(Proxy.NO_PROXY) as HttpURLConnection
-            connection.connectTimeout = 2_000
-            connection.readTimeout = 2_500
+            connection.connectTimeout = 1_500
+            connection.readTimeout = 2_000
             connection.useCaches = false
             connection.requestMethod = "GET"
             connection.setRequestProperty("Connection", "close")
