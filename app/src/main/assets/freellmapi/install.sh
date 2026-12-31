@@ -233,9 +233,12 @@ if (fs.existsSync('package-lock.json')) {
 }
 NODE
 
-# Faster npm install: 8 concurrent sockets, skip optional native addons/scripts, keep cache on retry.
+# Faster npm install: 8 concurrent sockets, skip lifecycle scripts, keep cache on retry.
+# Keep optional dependencies enabled so Vite/Rolldown, esbuild, and lightningcss install
+# their linux-arm64 bindings (better-sqlite3 and electron are already stripped above).
 mkdir -p "$NPM_CACHE_DIR"
 export NPM_CONFIG_CACHE="$NPM_CACHE_DIR"
+unset npm_config_omit NPM_CONFIG_OMIT || true
 export npm_config_ignore_scripts=true
 export npm_config_fund=false
 export npm_config_audit=false
@@ -245,7 +248,7 @@ npm_install_cmd() {
     npm install \
         -w shared -w server -w client \
         --ignore-scripts \
-        --omit=optional \
+        --include=optional \
         --prefer-offline \
         --maxsockets=8 \
         --fetch-retries=4 \
@@ -271,6 +274,33 @@ if [ -z "$ESBUILD_BIN" ] && [ -d node_modules/esbuild ]; then
     node -e "try{require('esbuild')}catch(e){process.exit(1)}" 2>/dev/null || npm rebuild esbuild >/dev/null 2>&1 || true
 fi
 
+# Ensure Rolldown (Vite 8) loads either its ARM64 glibc binding or its WASM fallback.
+ensure_rolldown_binding() {
+    [ -d node_modules/rolldown ] || return 0
+    if "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        return 0
+    fi
+    local rd_ver
+    rd_ver="$("$NODE_BIN" -p "require('./node_modules/rolldown/package.json').version" 2>/dev/null || true)"
+    [ -n "$rd_ver" ] || return 0
+    echo "[MH] Restoring Rolldown ARM64 binding (v${rd_ver})..."
+    npm install --no-save --no-package-lock --ignore-scripts --include=optional \
+        --no-audit --no-fund --no-progress --loglevel=warn \
+        "@rolldown/binding-linux-arm64-gnu@${rd_ver}" || true
+    if "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "[MH] Trying Rolldown WASM fallback (v${rd_ver})..."
+    npm install --no-save --no-package-lock --ignore-scripts --include=optional \
+        --no-audit --no-fund --no-progress --loglevel=warn \
+        "@rolldown/binding-wasm32-wasi@${rd_ver}" || true
+    if ! "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        if NAPI_RS_FORCE_WASI=1 "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+            export NAPI_RS_FORCE_WASI=1
+        fi
+    fi
+}
+
 echo "[MH] Building server (skipLibCheck)..."
 TSC_BIN="./node_modules/typescript/bin/tsc"
 if [ -f "$TSC_BIN" ] && [ -f server/tsconfig.json ]; then
@@ -282,12 +312,15 @@ else
     NODE_OPTIONS="--no-warnings --max-old-space-size=1024" npm run build -w server
 fi
 
+ensure_rolldown_binding
+
 echo "[MH] Building dashboard (fast Vite bundle)..."
 VITE_BIN="./node_modules/vite/bin/vite.js"
 if [ -f "$VITE_BIN" ]; then
     if ! (cd client && NODE_OPTIONS="--no-warnings --max-old-space-size=1024" "$NODE_BIN" "../$VITE_BIN" build); then
-        echo "[MH] Rebuilding esbuild & retrying dashboard..."
+        echo "[MH] Retrying dashboard build with binding recovery..."
         npm rebuild esbuild 2>/dev/null || true
+        ensure_rolldown_binding
         NODE_OPTIONS="--no-warnings --max-old-space-size=1536" npm run build -w client
     fi
 else
