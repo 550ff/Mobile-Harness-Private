@@ -250,15 +250,16 @@ internal fun ForgeUsageSheet(
                     }
 
                     // Real quota bars (never model list!)
+                    val quotaSummaryText = agyReport.quotaSummary?.takeIf(String::isNotBlank)
                     if (agyReport.buckets.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             agyReport.buckets.forEach { bucket ->
                                 QuotaProgressRow(bucket)
                             }
                         }
-                    } else if (!agyReport.quotaSummary.isNullOrBlank()) {
+                    } else if (quotaSummaryText != null) {
                         Text(
-                            agyReport.quotaSummary,
+                            quotaSummaryText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
@@ -355,6 +356,7 @@ internal fun ForgeUsageSheet(
             }
 
             // FreeLLMAPI Card
+            val gatewayError = gateway.error
             GlassPanel(elevated = true, cornerRadius = 22.dp, contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -364,7 +366,7 @@ internal fun ForgeUsageSheet(
                                 when {
                                     freeReport.online -> "${freeReport.latencyMs}ms · ${freeReport.configuredProviderKeys} keys · ${freeReport.requests24h} reqs"
                                     gateway.phase == FreeLlmApiPhase.INSTALLING -> gateway.message
-                                    gateway.error != null -> gateway.error!!.take(80)
+                                    gatewayError != null -> gatewayError.take(80)
                                     gateway.installed -> "Ready · 127.0.0.1:3001"
                                     else -> "Local backup router"
                                 },

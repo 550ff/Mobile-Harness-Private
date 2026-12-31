@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
@@ -136,7 +135,6 @@ internal fun ForgeStartupScreen(
                 onboardingComplete = true
             }
 
-            // Chain selected toolchains directly during first setup.
             val stacks = buildList<DevStack> {
                 if (wantAndroid) add(DevStack.ANDROID)
                 if (wantPython) add(DevStack.PYTHON)
@@ -152,14 +150,15 @@ internal fun ForgeStartupScreen(
                     val stackRes = withContext(Dispatchers.IO) {
                         runCatching {
                             installer.ensureStackInstalled(stack) { p ->
-                                stackProgress = p.fraction.coerceIn(0f, 1f)
-                                stackDownloaded = p.downloadedBytes ?: stackDownloaded
-                                stackTotal = p.totalBytes ?: stackTotal
+                                withContext(Dispatchers.Main) {
+                                    stackProgress = p.fraction.coerceIn(0f, 1f)
+                                    stackDownloaded = p.downloadedBytes ?: stackDownloaded
+                                    stackTotal = p.totalBytes ?: stackTotal
+                                }
                             }
                         }
                     }
                     if (stackRes.isFailure) {
-                        // Core + AGY succeeded; continue into app and let auto-env retry on demand.
                         localError = null
                     }
                 }
