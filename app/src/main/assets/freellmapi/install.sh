@@ -94,18 +94,29 @@ fetch_source() {
     step 10 "Downloading FreeLLMAPI archive…"
     if retry download_tarball; then
         step 20 "Extracting source (skipping desktop/cli)…"
-        # Skip desktop (Electron), cli, docs, docker, and .github during extraction to save flash I/O.
-        if ! tar -xzf "$ARCHIVE" --strip-components=1 \
-            --exclude='*/desktop' --exclude='*/desktop/*' \
-            --exclude='*/cli' --exclude='*/cli/*' \
-            --exclude='*/docs' --exclude='*/docs/*' \
-            --exclude='*/docker' --exclude='*/docker/*' \
-            --exclude='*/.github' --exclude='*/.github/*' \
-            -C "$STAGE"; then
-            tar -xzf "$ARCHIVE" --strip-components=1 -C "$STAGE"
-            rm -rf "$STAGE/desktop" "$STAGE/cli" "$STAGE/docs" "$STAGE/docker" "$STAGE/.github"
+        # Anchor excludes strictly to the top-level repo folder so nested dirs like server/src/docs/ are preserved.
+        local top_a="FreeLLMAPI-${PINNED_COMMIT}"
+        local top_b="freellmapi-${PINNED_COMMIT}"
+        local extracted=0
+        if tar --help 2>&1 | grep -- '--anchored' >/dev/null 2>&1; then
+            if tar -xzf "$ARCHIVE" --strip-components=1 --anchored \
+                --exclude="${top_a}/desktop" --exclude="${top_b}/desktop" \
+                --exclude="${top_a}/cli" --exclude="${top_b}/cli" \
+                --exclude="${top_a}/docs" --exclude="${top_b}/docs" \
+                --exclude="${top_a}/docker" --exclude="${top_b}/docker" \
+                --exclude="${top_a}/.github" --exclude="${top_b}/.github" \
+                -C "$STAGE"; then
+                extracted=1
+            fi
         fi
-        rm -f "$ARCHIVE"
+        if [ "$extracted" -ne 1 ] ||
+           [ ! -f "$STAGE/server/src/docs/openapi.ts" ] ||
+           [ ! -f "$STAGE/server/src/docs/docs-page.ts" ]; then
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+            tar -xzf "$ARCHIVE" --strip-components=1 -C "$STAGE"
+        fi
+        rm -rf "$STAGE/desktop" "$STAGE/cli" "$STAGE/docs" "$STAGE/docker" "$STAGE/.github" "$ARCHIVE"
         return 0
     fi
     step 16 "Fallback: shallow Git fetch…"
@@ -257,9 +268,12 @@ if (fs.existsSync('package-lock.json')) {
 }
 NODE
 
-# Faster npm install: 12 concurrent sockets, skip optional/scripts/audit/fund, reuse cache on retry.
+# Faster npm install: 12 concurrent sockets, skip lifecycle scripts/audit/fund, reuse cache on retry.
+# Keep optional dependencies enabled so Vite/Rolldown, esbuild, and lightningcss install
+# their linux-arm64 bindings (better-sqlite3 and electron are already stripped above).
 mkdir -p "$NPM_CACHE_DIR"
 export NPM_CONFIG_CACHE="$NPM_CACHE_DIR"
+unset npm_config_omit NPM_CONFIG_OMIT || true
 export npm_config_ignore_scripts=true
 export npm_config_fund=false
 export npm_config_audit=false
@@ -270,7 +284,7 @@ npm_install_cmd() {
     npm install \
         -w shared -w server -w client \
         --ignore-scripts \
-        --omit=optional \
+        --include=optional \
         --prefer-offline \
         --maxsockets=12 \
         --fetch-retries=4 \
@@ -296,6 +310,35 @@ if [ -d node_modules/esbuild ]; then
     "$NODE_BIN" -e "try{require('esbuild')}catch(e){process.exit(1)}" 2>/dev/null || npm rebuild esbuild >/dev/null 2>&1 || true
 fi
 
+# Ensure Rolldown (Vite 8) loads either its ARM64 glibc binding or its WASM fallback.
+ensure_rolldown_binding() {
+    [ -d node_modules/rolldown ] || return 0
+    if "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        return 0
+    fi
+    local rd_ver
+    rd_ver="$("$NODE_BIN" -p "require('./node_modules/rolldown/package.json').version" 2>/dev/null || true)"
+    [ -n "$rd_ver" ] || return 0
+    step 68 "Restoring Rolldown ARM64 binding (v${rd_ver})…"
+    npm install --no-save --no-package-lock --ignore-scripts --include=optional \
+        --no-audit --no-fund --no-progress --loglevel=warn \
+        "@rolldown/binding-linux-arm64-gnu@${rd_ver}" || true
+    if "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        return 0
+    fi
+    step 70 "Trying Rolldown WASM fallback (v${rd_ver})…"
+    npm install --no-save --no-package-lock --ignore-scripts --include=optional \
+        --no-audit --no-fund --no-progress --loglevel=warn \
+        "@rolldown/binding-wasm32-wasi@${rd_ver}" || true
+    if ! "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        if NAPI_RS_FORCE_WASI=1 "$NODE_BIN" -e "import('rolldown').then(()=>process.exit(0)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+            export NAPI_RS_FORCE_WASI=1
+        fi
+    fi
+}
+
+ensure_rolldown_binding
+
 build_server() {
     local heap="$1"
     local tsc_bin="./node_modules/typescript/bin/tsc"
@@ -311,8 +354,9 @@ build_client() {
     if [ -f "$vite_bin" ]; then
         (cd client && NODE_OPTIONS="--no-warnings --max-old-space-size=${heap}" "$NODE_BIN" "../$vite_bin" build) && return 0
         npm rebuild esbuild >/dev/null 2>&1 || true
+        ensure_rolldown_binding
     fi
-    NODE_OPTIONS="--no-warnings --max-old-space-size=1280" npm run build -w client
+    NODE_OPTIONS="--no-warnings --max-old-space-size=1536" npm run build -w client
 }
 
 # Build server + dashboard in parallel when enough RAM is free (saves ~35-45% on multi-core ARM64).
@@ -333,7 +377,7 @@ if [ "${MEM_AVAIL_KB:-0}" -ge 2200000 ]; then
     fi
     if [ "$CLI_OK" -ne 0 ]; then
         step 86 "Retrying dashboard build…"
-        build_client 1280
+        build_client 1536
     fi
 else
     step 72 "Building server (skipLibCheck)…"
