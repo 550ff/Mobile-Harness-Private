@@ -11,6 +11,8 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ToolSet
+import com.google.ai.edge.litertlm.tool
 import com.jarves.mh.model.BackendPreference
 import com.jarves.mh.model.EnginePhase
 import com.jarves.mh.model.EngineStatus
@@ -24,7 +26,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -43,9 +44,9 @@ data class GenerationResult(
  * - Single dedicated background thread owns Engine & Conversation (never main thread).
  * - Engine is stored ONLY after initialize() succeeds; never closed if initialize() threw.
  * - Automatic GPU -> CPU fallback if a device lacks OpenCL or runs tight on VRAM.
+ * - Registers Kotlin ToolSet via `tool(toolSet)` on ConversationConfig when tools are enabled.
  * - Conversation is reused across turns for instant KV-cache prefill, and rebuilt
- *   transparently when switching chats or updating trained rules/examples.
- * - cancelProcess() finishes the active stream before closing Conversation -> Engine once.
+ *   transparently when switching chats, toggling tools, or updating trained rules/examples.
  */
 object LocalAiEngineHost {
     private val engineDispatcher = Executors.newSingleThreadExecutor { runnable ->
@@ -68,6 +69,8 @@ object LocalAiEngineHost {
 
     private val mutableStatus = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = mutableStatus.asStateFlow()
+
+    fun isReady(): Boolean = engine != null && mutableStatus.value.phase == EnginePhase.READY
 
     suspend fun loadModel(
         context: Context,
@@ -141,7 +144,7 @@ object LocalAiEngineHost {
 
     /**
      * Streams a reply on the dedicated LiteRT-LM thread. Reuses KV-cache when the chat +
-     * trained prompt signature hasn't changed; otherwise rebuilds the Conversation cleanly.
+     * trained prompt + tool configuration signature hasn't changed; otherwise rebuilds cleanly.
      */
     suspend fun generateReply(
         conversationSignature: String,
@@ -150,6 +153,7 @@ object LocalAiEngineHost {
         userText: String,
         imageFilePath: String?,
         temperature: Double,
+        toolSet: ToolSet? = null,
         onTokenChunk: (partialText: String, liveTokPerSec: Float) -> Unit,
     ): Result<GenerationResult> = withContext(engineDispatcher) {
         mutex.withLock {
@@ -169,9 +173,11 @@ object LocalAiEngineHost {
                     val initMessages = initialHistoryPairs.map { (fromUser, content) ->
                         if (fromUser) Message.user(content) else Message.model(content)
                     }
+                    val registeredTools = if (toolSet != null) listOf(tool(toolSet)) else emptyList()
                     val config = ConversationConfig(
                         systemInstruction = Contents.of(systemPrompt),
                         initialMessages = initMessages,
+                        tools = registeredTools,
                         samplerConfig = SamplerConfig(
                             topK = 32,
                             topP = 0.92,
@@ -225,7 +231,6 @@ object LocalAiEngineHost {
                 val finalTps = if (decodeSec > 0.02 && builder.isNotEmpty()) (finalTokens / decodeSec).toFloat() else 0f
 
                 if (cancelRequested) {
-                    // Reset conversation state after an interrupted stream so partial turns never corrupt history.
                     closeConversationLocked()
                 }
 
@@ -255,13 +260,60 @@ object LocalAiEngineHost {
         }
     }
 
-    /** Signals the active LiteRT-LM stream to stop immediately (safe to call from UI). */
+    /**
+     * One-shot ephemeral stream for system-wide `ProcessTextActivity` overlay so it never
+     * corrupts the main app's cached chat conversation or reloads model weights.
+     */
+    suspend fun generateOneShot(
+        systemPrompt: String,
+        userText: String,
+        onTokenChunk: (partialText: String) -> Unit,
+    ): Result<String> = withContext(engineDispatcher) {
+        mutex.withLock {
+            val activeEngine = engine ?: return@withLock Result.failure(
+                IllegalStateException("No local model loaded yet."),
+            )
+            cancelRequested = false
+            val previousStatus = mutableStatus.value
+            mutableStatus.value = previousStatus.copy(phase = EnginePhase.GENERATING, message = "Quick assist…")
+            var tempConv: Conversation? = null
+            try {
+                // Temporarily close cached conversation to respect LiteRT-LM's 1-active-conversation memory budget on 6 GB RAM.
+                closeConversationLocked()
+                tempConv = activeEngine.createConversation(
+                    ConversationConfig(
+                        systemInstruction = Contents.of(systemPrompt),
+                        samplerConfig = SamplerConfig(topK = 32, topP = 0.9, temperature = 0.6),
+                    ),
+                )
+                val builder = StringBuilder()
+                try {
+                    tempConv.sendMessageAsync(Contents.of(Content.Text(userText))).collect { chunk ->
+                        val piece = chunk.toString()
+                        if (piece.isNotEmpty()) {
+                            builder.append(piece)
+                            onTokenChunk(builder.toString())
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    if (!cancelRequested) throw e
+                }
+                mutableStatus.value = previousStatus.copy(phase = EnginePhase.READY)
+                Result.success(builder.toString().trim())
+            } catch (error: Throwable) {
+                mutableStatus.value = previousStatus.copy(phase = EnginePhase.READY)
+                Result.failure(error)
+            } finally {
+                tempConv?.let { runCatching { it.close() } }
+            }
+        }
+    }
+
     fun cancelGeneration() {
         cancelRequested = true
         runCatching { conversation?.cancelProcess() }
     }
 
-    /** Forces the next turn to rebuild the Conversation (e.g. after editing rules or switching chats). */
     fun invalidateConversation() {
         activeConversationSignature = null
     }

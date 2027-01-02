@@ -7,16 +7,27 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.jarves.mh.model.AiPersonaChat
 import com.jarves.mh.model.ChatTurn
 import com.jarves.mh.model.LearnedRule
+import com.jarves.mh.model.LocalNoteItem
+import com.jarves.mh.model.PendingDeviceAction
 import com.jarves.mh.model.RuleCategory
 import com.jarves.mh.model.StyleProfile
 import com.jarves.mh.model.TrainingExample
 
+/** Storage contract for local notes/tasks so AuraDeviceToolSet is 100% JVM unit-testable. */
+interface AuraNotesStore {
+    fun listNotes(query: String = "", onlyOpenTasks: Boolean = false): List<LocalNoteItem>
+    fun upsertNote(note: LocalNoteItem)
+    fun completeTaskByIdOrTitle(idOrTitle: String): LocalNoteItem?
+    fun toggleNoteCompleted(noteId: String)
+    fun deleteNote(noteId: String)
+}
+
 /**
- * 100% local SQLite storage for chats, messages, auto-learned style DNA,
- * learned routines/procedures, and user-trained Q&A examples.
+ * 100% local SQLite storage for chats, messages (with Action Cards), notes/tasks,
+ * auto-learned style DNA, learned routines/procedures, and user-trained Q&A examples.
  * Zero cloud sync, zero external telemetry.
  */
-class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION), AuraNotesStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -43,6 +54,7 @@ class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
                 ttft_ms INTEGER NOT NULL DEFAULT 0,
                 feedback INTEGER NOT NULL DEFAULT 0,
                 learned_note TEXT,
+                actions_json TEXT,
                 created_at INTEGER NOT NULL
             )
             """.trimIndent(),
@@ -91,9 +103,34 @@ class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
             """.trimIndent(),
         )
         db.execSQL("INSERT INTO style_profile (id) VALUES (1)")
+
+        createNotesTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createNotesTable(db)
+            runCatching { db.execSQL("ALTER TABLE messages ADD COLUMN actions_json TEXT") }
+        }
+    }
+
+    private fun createNotesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS notes_tasks (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                is_task INTEGER NOT NULL DEFAULT 0,
+                completed INTEGER NOT NULL DEFAULT 0,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes_tasks(pinned DESC, completed ASC, updated_at DESC)")
+    }
 
     // --- Chats ---
 
@@ -141,7 +178,7 @@ class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
 
     fun listMessages(chatId: String): List<ChatTurn> = readableDatabase.rawQuery(
         """
-        SELECT id, chat_id, from_user, text, image_path, tokens_per_sec, ttft_ms, feedback, learned_note, created_at
+        SELECT id, chat_id, from_user, text, image_path, tokens_per_sec, ttft_ms, feedback, learned_note, actions_json, created_at
         FROM messages WHERE chat_id = ? ORDER BY created_at ASC
         """.trimIndent(),
         arrayOf(chatId),
@@ -159,7 +196,8 @@ class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
                         ttftMillis = c.getLong(6),
                         feedback = c.getInt(7),
                         learnedNote = c.getString(8),
-                        createdAtMillis = c.getLong(9),
+                        actions = PendingDeviceAction.decodeList(c.getString(9)),
+                        createdAtMillis = c.getLong(10),
                     ),
                 )
             }
@@ -177,9 +215,96 @@ class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
             put("ttft_ms", turn.ttftMillis)
             put("feedback", turn.feedback)
             put("learned_note", turn.learnedNote)
+            put("actions_json", PendingDeviceAction.encodeList(turn.actions))
             put("created_at", turn.createdAtMillis)
         }
         writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    // --- Local Notes & Tasks ---
+
+    override fun listNotes(query: String, onlyOpenTasks: Boolean): List<LocalNoteItem> {
+        val whereClauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (onlyOpenTasks) {
+            whereClauses += "is_task = 1 AND completed = 0"
+        }
+        val clean = query.trim()
+        if (clean.isNotEmpty()) {
+            whereClauses += "(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)"
+            val like = "%${clean.lowercase()}%"
+            args += like
+            args += like
+        }
+        val whereSql = if (whereClauses.isEmpty()) "" else "WHERE " + whereClauses.joinToString(" AND ")
+        return readableDatabase.rawQuery(
+            """
+            SELECT id, title, body, is_task, completed, pinned, created_at, updated_at
+            FROM notes_tasks $whereSql
+            ORDER BY pinned DESC, completed ASC, updated_at DESC
+            LIMIT 100
+            """.trimIndent(),
+            args.toTypedArray(),
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        LocalNoteItem(
+                            id = c.getString(0),
+                            title = c.getString(1),
+                            body = c.getString(2),
+                            isTask = c.getInt(3) != 0,
+                            completed = c.getInt(4) != 0,
+                            pinned = c.getInt(5) != 0,
+                            createdAtMillis = c.getLong(6),
+                            updatedAtMillis = c.getLong(7),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    override fun upsertNote(note: LocalNoteItem) {
+        val values = ContentValues().apply {
+            put("id", note.id)
+            put("title", note.title)
+            put("body", note.body)
+            put("is_task", if (note.isTask) 1 else 0)
+            put("completed", if (note.completed) 1 else 0)
+            put("pinned", if (note.pinned) 1 else 0)
+            put("created_at", note.createdAtMillis)
+            put("updated_at", note.updatedAtMillis)
+        }
+        writableDatabase.insertWithOnConflict("notes_tasks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    override fun completeTaskByIdOrTitle(idOrTitle: String): LocalNoteItem? {
+        val key = idOrTitle.trim()
+        if (key.isEmpty()) return null
+        val all = listNotes(onlyOpenTasks = true)
+        val match = all.firstOrNull { it.id.equals(key, ignoreCase = true) }
+            ?: all.firstOrNull { it.title.equals(key, ignoreCase = true) }
+            ?: all.firstOrNull { it.title.contains(key, ignoreCase = true) }
+            ?: return null
+        val updated = match.copy(completed = true, updatedAtMillis = System.currentTimeMillis())
+        upsertNote(updated)
+        return updated
+    }
+
+    override fun toggleNoteCompleted(noteId: String) {
+        val current = listNotes().firstOrNull { it.id == noteId } ?: return
+        upsertNote(
+            current.copy(
+                isTask = true,
+                completed = !current.completed,
+                updatedAtMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    override fun deleteNote(noteId: String) {
+        writableDatabase.delete("notes_tasks", "id = ?", arrayOf(noteId))
     }
 
     // --- Learned Rules & Procedures ---
@@ -308,6 +433,6 @@ class AuraDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
 
     companion object {
         private const val DB_NAME = "aura_local.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

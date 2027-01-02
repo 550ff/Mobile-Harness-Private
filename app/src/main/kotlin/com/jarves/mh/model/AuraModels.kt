@@ -1,6 +1,8 @@
 package com.jarves.mh.model
 
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class ModelTier(val badge: String) {
     TURBO("Turbo · 6GB Best"),
@@ -54,6 +56,93 @@ data class AiPersonaChat(
     val temperature: Double = 0.7,
 )
 
+enum class DeviceActionType(val buttonLabel: String) {
+    SET_ALARM("Set Alarm"),
+    SET_TIMER("Start Timer"),
+    ADD_CALENDAR_EVENT("Add to Calendar"),
+    DRAFT_MESSAGE("Open Draft"),
+}
+
+data class PendingDeviceAction(
+    val id: String = UUID.randomUUID().toString(),
+    val type: DeviceActionType,
+    val title: String,
+    val subtitle: String,
+    val hour: Int? = null,
+    val minute: Int? = null,
+    val seconds: Int? = null,
+    val startMillis: Long? = null,
+    val endMillis: Long? = null,
+    val textPayload: String? = null,
+    val recipientHint: String? = null,
+    val executed: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("type", type.name)
+        put("title", title)
+        put("subtitle", subtitle)
+        hour?.let { put("hour", it) }
+        minute?.let { put("minute", it) }
+        seconds?.let { put("seconds", it) }
+        startMillis?.let { put("startMillis", it) }
+        endMillis?.let { put("endMillis", it) }
+        textPayload?.let { put("textPayload", it) }
+        recipientHint?.let { put("recipientHint", it) }
+        put("executed", executed)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): PendingDeviceAction? = runCatching {
+            val type = DeviceActionType.valueOf(obj.getString("type"))
+            PendingDeviceAction(
+                id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                type = type,
+                title = obj.optString("title", type.buttonLabel),
+                subtitle = obj.optString("subtitle", ""),
+                hour = if (obj.has("hour") && !obj.isNull("hour")) obj.getInt("hour") else null,
+                minute = if (obj.has("minute") && !obj.isNull("minute")) obj.getInt("minute") else null,
+                seconds = if (obj.has("seconds") && !obj.isNull("seconds")) obj.getInt("seconds") else null,
+                startMillis = if (obj.has("startMillis") && !obj.isNull("startMillis")) obj.getLong("startMillis") else null,
+                endMillis = if (obj.has("endMillis") && !obj.isNull("endMillis")) obj.getLong("endMillis") else null,
+                textPayload = if (obj.has("textPayload") && !obj.isNull("textPayload")) obj.getString("textPayload") else null,
+                recipientHint = if (obj.has("recipientHint") && !obj.isNull("recipientHint")) obj.getString("recipientHint") else null,
+                executed = obj.optBoolean("executed", false),
+            )
+        }.getOrNull()
+
+        fun encodeList(actions: List<PendingDeviceAction>): String? {
+            if (actions.isEmpty()) return null
+            val arr = JSONArray()
+            actions.forEach { arr.put(it.toJson()) }
+            return arr.toString()
+        }
+
+        fun decodeList(raw: String?): List<PendingDeviceAction> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let(::fromJson)?.let(::add)
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+data class LocalNoteItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val body: String = "",
+    val isTask: Boolean = false,
+    val completed: Boolean = false,
+    val pinned: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
 data class ChatTurn(
     val id: String = UUID.randomUUID().toString(),
     val chatId: String,
@@ -64,6 +153,7 @@ data class ChatTurn(
     val ttftMillis: Long = 0L,
     val feedback: Int = 0, // -1 = needs tweak, 0 = none, +1 = approved
     val learnedNote: String? = null,
+    val actions: List<PendingDeviceAction> = emptyList(),
     val createdAtMillis: Long = System.currentTimeMillis(),
 )
 

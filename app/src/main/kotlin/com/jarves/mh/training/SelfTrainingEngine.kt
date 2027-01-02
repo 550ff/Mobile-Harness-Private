@@ -10,7 +10,13 @@ import com.jarves.mh.model.StyleProfile
 import com.jarves.mh.model.TrainingExample
 import java.util.Locale
 
-enum class QuickFeedbackAction(val label: String, val ruleText: String, val conciseDelta: Float = 0f, val casualDelta: Float = 0f, val structuredDelta: Float = 0f) {
+enum class QuickFeedbackAction(
+    val label: String,
+    val ruleText: String,
+    val conciseDelta: Float = 0f,
+    val casualDelta: Float = 0f,
+    val structuredDelta: Float = 0f,
+) {
     SHORTER("Shorter", "Keep responses very short and concise unless asked for details.", conciseDelta = 0.25f),
     DIRECT("Direct", "Answer directly from sentence 1 with zero filler or intro fluff.", conciseDelta = 0.15f),
     STEPS("Steps", "Organize actionable answers into crisp numbered steps.", structuredDelta = 0.30f),
@@ -26,7 +32,7 @@ enum class QuickFeedbackAction(val label: String, val ruleText: String, val conc
  * 1. Observes speaking style (brevity, casualness, structure, Hinglish/English mix).
  * 2. Automatically extracts routines, procedures, preferences, and facts from natural chat.
  * 3. Retrieves the most relevant user-trained Q&A examples per turn via local token overlap.
- * 4. Compiles a compact, fast-prefill system prompt suited for 6 GB mobile RAM.
+ * 4. Compiles a compact, fast-prefill system prompt suited for 6 GB mobile RAM (with tool guidance).
  */
 object SelfTrainingEngine {
 
@@ -73,7 +79,7 @@ object SelfTrainingEngine {
             prefix = "Routine: ",
         ),
         ExtractionPattern(
-            Regex("""(?i)\b(?:my\s+(?:procedure|workflow|process|habit)\s+(?:for\s+[^:.,\n]{2,40}\s+)?is\s*:?\s*)([^.!?\n]{6,160})"""),
+            Regex("""(?i)\b(?:my\s+(?:procedure|workflow|process|habit|study\s+timer|focus\s+timer)\s+(?:for\s+[^:.,\n]{2,40}\s+)?is\s*:?\s*)([^.!?\n]{4,160})"""),
             RuleCategory.PROCEDURE,
             globalByDefault = false,
             prefix = "Procedure: ",
@@ -95,10 +101,6 @@ object SelfTrainingEngine {
         ),
     )
 
-    /**
-     * Observes a user message in real time, updating the StyleProfile and automatically
-     * extracting routines, procedures, preferences, or facts without duplicating existing rules.
-     */
     fun observeUserMessage(
         message: String,
         chatId: String,
@@ -207,7 +209,6 @@ object SelfTrainingEngine {
         )
     }
 
-    /** Applies 1-tap quick feedback to the style profile and creates/reinforces a style rule. */
     fun applyQuickFeedback(
         action: QuickFeedbackAction,
         chatId: String,
@@ -237,10 +238,6 @@ object SelfTrainingEngine {
         return nextStyle to rule
     }
 
-    /**
-     * Selects the top user-trained few-shot examples most relevant to the current prompt.
-     * Prefers examples from the active chat, falling back to global trained examples.
-     */
     fun selectRelevantExamples(
         prompt: String,
         chatId: String,
@@ -264,18 +261,18 @@ object SelfTrainingEngine {
             .map { it.first }
     }
 
-    /**
-     * Compiles a tight, high-signal system instruction from the AI's blank-slate base +
-     * auto-learned Style DNA + learned procedures/memories. Compact for fast mobile prefill.
-     */
     fun buildSystemPrompt(
         chat: AiPersonaChat,
         style: StyleProfile,
         rules: List<LearnedRule>,
+        toolsEnabled: Boolean = true,
         maxRules: Int = 12,
     ): String = buildString {
         append("You are Aura, a private 100% offline AI running locally on the user's Android phone. ")
         append("You adapt and learn exclusively from this user. Never invent facts you don't know.")
+        if (toolsEnabled) {
+            append(" Use available local tools for exact math, unit conversions, time, saving/listing notes or tasks, alarms, timers, calendar events, and drafts—respecting any learned routine defaults.")
+        }
         if (chat.purpose.isNotBlank()) {
             append("\nActive workspace: ${chat.title} — ${chat.purpose.trim().take(140)}")
         }
@@ -317,7 +314,6 @@ object SelfTrainingEngine {
         }
     }.trim()
 
-    /** Computes a clean, transparent evolution level from real locally learned items. */
     fun computeEvolution(
         style: StyleProfile,
         ruleCount: Int,
@@ -352,7 +348,6 @@ object SelfTrainingEngine {
         )
     }
 
-    /** Builds a short recent history window so KV-cache fits comfortably in 6 GB mobile RAM. */
     fun buildInitialHistoryPairs(
         examples: List<TrainingExample>,
         recentTurns: List<ChatTurn>,
