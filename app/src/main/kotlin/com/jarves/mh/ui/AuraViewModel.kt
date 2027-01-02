@@ -18,10 +18,14 @@ import com.jarves.mh.model.EngineStatus
 import com.jarves.mh.model.EvolutionStatus
 import com.jarves.mh.model.LearnedRule
 import com.jarves.mh.model.LocalModelSpec
+import com.jarves.mh.model.LocalNoteItem
 import com.jarves.mh.model.ModelDownloadProgress
+import com.jarves.mh.model.PendingDeviceAction
 import com.jarves.mh.model.RuleCategory
 import com.jarves.mh.model.StyleProfile
 import com.jarves.mh.model.TrainingExample
+import com.jarves.mh.tools.AndroidActionLauncher
+import com.jarves.mh.tools.AuraDeviceToolSet
 import com.jarves.mh.training.QuickFeedbackAction
 import com.jarves.mh.training.SelfTrainingEngine
 import java.io.File
@@ -44,6 +48,7 @@ data class AuraUiState(
     val liveTokensPerSec: Float = 0f,
     val isGenerating: Boolean = false,
     val pendingImagePath: String? = null,
+    val sharedSnippet: String? = null,
     val models: List<LocalModelSpec> = emptyList(),
     val installedModelIds: Set<String> = emptySet(),
     val downloads: Map<String, ModelDownloadProgress> = emptyMap(),
@@ -51,12 +56,14 @@ data class AuraUiState(
     val backendPreference: BackendPreference = BackendPreference.AUTO,
     val maxContextTokens: Int = 2048,
     val visionEnabled: Boolean = true,
+    val toolsEnabled: Boolean = true,
     val airGapMode: Boolean = false,
     val deviceRamGb: Int = 6,
     val freeStorageBytes: Long = 0L,
     val styleProfile: StyleProfile = StyleProfile(),
     val rules: List<LearnedRule> = emptyList(),
     val examples: List<TrainingExample> = emptyList(),
+    val notes: List<LocalNoteItem> = emptyList(),
     val evolution: EvolutionStatus = EvolutionStatus(1, "Blank Slate", 0, 40, 0f),
     val toastMessage: String? = null,
 ) {
@@ -65,12 +72,16 @@ data class AuraUiState(
 
     val loadedModelSpec: LocalModelSpec?
         get() = models.firstOrNull { it.id == engineStatus.loadedModelId }
+
+    val openTaskCount: Int
+        get() = notes.count { it.isTask && !it.completed }
 }
 
 class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val db = AuraDatabase(appContext)
     private val prefs = appContext.getSharedPreferences("aura_prefs", Context.MODE_PRIVATE)
+    private val deviceToolSet = AuraDeviceToolSet(notesStore = db)
 
     private val _state = MutableStateFlow(AuraUiState())
     val state: StateFlow<AuraUiState> = _state.asStateFlow()
@@ -97,6 +108,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(BackendPreference.AUTO)
             val maxCtx = prefs.getInt("max_ctx", if (ramGb >= 8) 4096 else 2048)
             val visionOn = prefs.getBoolean("vision_enabled", true)
+            val toolsOn = prefs.getBoolean("tools_enabled", true)
 
             var chats = db.listChats()
             if (chats.isEmpty()) {
@@ -115,6 +127,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val style = db.loadStyleProfile()
             val rules = db.listRules()
             val examples = db.listExamples()
+            val notes = db.listNotes()
             val models = ModelCatalog.discoverAllModels(appContext)
             val installed = models.filter { ModelCatalog.isInstalled(appContext, it) }.mapTo(mutableSetOf()) { it.id }
 
@@ -128,17 +141,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     backendPreference = backend,
                     maxContextTokens = maxCtx,
                     visionEnabled = visionOn,
+                    toolsEnabled = toolsOn,
                     airGapMode = airGap,
                     deviceRamGb = ramGb,
                     freeStorageBytes = freeBytes,
                     styleProfile = style,
                     rules = rules,
                     examples = examples,
+                    notes = notes,
                     evolution = SelfTrainingEngine.computeEvolution(style, rules.size, examples.size),
                 )
             }
 
-            // Auto-load the last used installed model seamlessly on startup.
             val lastModelId = prefs.getString("last_model_id", null)
             val autoModel = models.firstOrNull { it.id == lastModelId && it.id in installed }
                 ?: models.firstOrNull { it.id in installed }
@@ -154,6 +168,43 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun showToast(message: String) {
         _state.update { it.copy(toastMessage = message) }
+    }
+
+    // --- System-Wide Capture (Share Sheet & ProcessText Handoff) ---
+
+    fun receiveSharedText(text: String) {
+        _state.update {
+            it.copy(
+                sharedSnippet = text.take(4_000),
+                toastMessage = "Shared text captured locally",
+            )
+        }
+    }
+
+    fun clearSharedSnippet() {
+        _state.update { it.copy(sharedSnippet = null) }
+    }
+
+    fun receiveSharedImage(uri: Uri) {
+        attachImageUri(uri)
+        val spec = _state.value.loadedModelSpec
+        if (spec != null && !spec.supportsVision) {
+            showToast("Photo attached · load Gemma 4 E2B for Vision")
+        } else {
+            showToast("Shared photo attached locally")
+        }
+    }
+
+    fun ingestExternalTurn(userPrompt: String, assistantReply: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val chatId = _state.value.activeChatId ?: db.listChats().firstOrNull()?.id ?: return@launch
+            val now = System.currentTimeMillis()
+            db.upsertMessage(ChatTurn(chatId = chatId, fromUser = true, text = userPrompt, createdAtMillis = now))
+            db.upsertMessage(ChatTurn(chatId = chatId, fromUser = false, text = assistantReply, createdAtMillis = now + 1))
+            val msgs = db.listMessages(chatId)
+            LocalAiEngineHost.invalidateConversation()
+            _state.update { it.copy(messages = msgs, toastMessage = "Continued in Aura") }
+        }
     }
 
     // --- Multi-Chat / Trainable AI Personas ---
@@ -251,7 +302,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Sending & Self-Training Loop ---
+    // --- Sending, Self-Training & Local Tool Execution ---
+
+    fun setToolsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("tools_enabled", enabled).apply()
+        LocalAiEngineHost.invalidateConversation()
+        _state.update {
+            it.copy(
+                toolsEnabled = enabled,
+                toastMessage = if (enabled) "Device tools enabled" else "Device tools paused (pure chat)",
+            )
+        }
+    }
 
     fun attachImageUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -287,15 +349,60 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val imagePath = current.pendingImagePath
         if ((text.isEmpty() && imagePath == null) || current.isGenerating) return
 
+        val promptForModel = text.ifBlank { "Describe this image." }
+
+        // Instant zero-latency exact math fast-path (`= 485 * 1.18` or `calc sqrt(144)`)
+        if (current.toolsEnabled && imagePath == null) {
+            AuraDeviceToolSet.tryInstantMath(promptForModel)?.let { solved ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    val uTurn = ChatTurn(chatId = chat.id, fromUser = true, text = promptForModel, createdAtMillis = now)
+                    val aTurn = ChatTurn(
+                        chatId = chat.id,
+                        fromUser = false,
+                        text = solved,
+                        learnedNote = "Instant math tool",
+                        createdAtMillis = now + 1,
+                    )
+                    db.upsertMessage(uTurn)
+                    db.upsertMessage(aTurn)
+                    val msgs = db.listMessages(chat.id)
+                    _state.update { it.copy(messages = msgs, sharedSnippet = null) }
+                }
+                return
+            }
+        }
+
         if (current.engineStatus.phase != EnginePhase.READY) {
+            // Even without a model loaded, allow unambiguous offline timer/alarm Action Cards!
+            if (current.toolsEnabled) {
+                AuraDeviceToolSet.detectFallbackAction(promptForModel)?.let { action ->
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val now = System.currentTimeMillis()
+                        val uTurn = ChatTurn(chatId = chat.id, fromUser = true, text = promptForModel, createdAtMillis = now)
+                        val aTurn = ChatTurn(
+                            chatId = chat.id,
+                            fromUser = false,
+                            text = "Ready to run offline: ${action.subtitle}. Tap below to confirm.",
+                            actions = listOf(action),
+                            learnedNote = "Instant offline action",
+                            createdAtMillis = now + 1,
+                        )
+                        db.upsertMessage(uTurn)
+                        db.upsertMessage(aTurn)
+                        val msgs = db.listMessages(chat.id)
+                        _state.update { it.copy(messages = msgs, sharedSnippet = null) }
+                    }
+                    return
+                }
+            }
             showToast("Load a local model from Models first")
             return
         }
 
-        val promptForModel = text.ifBlank { "Describe this image." }
-
         generationJob = viewModelScope.launch {
-            // 1. Self-training observation on user's message BEFORE generation so the AI adapts immediately.
+            deviceToolSet.resetTurnState()
+
             val learning = withContext(Dispatchers.IO) {
                 val outcome = SelfTrainingEngine.observeUserMessage(
                     message = promptForModel,
@@ -324,11 +431,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val allExamples = _state.value.examples
             val priorMessages = _state.value.messages
             val updatedMessages = priorMessages + userTurn
+            val toolsOn = _state.value.toolsEnabled
 
             _state.update {
                 it.copy(
                     messages = updatedMessages,
                     pendingImagePath = null,
+                    sharedSnippet = null,
                     isGenerating = true,
                     streamingReply = "",
                     liveTokensPerSec = 0f,
@@ -340,18 +449,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            // 2. Compile live system prompt + retrieve relevant user-trained Q&A examples.
-            val systemPrompt = SelfTrainingEngine.buildSystemPrompt(chat, outcome.updatedStyle, refreshedRules)
+            val systemPrompt = SelfTrainingEngine.buildSystemPrompt(
+                chat = chat,
+                style = outcome.updatedStyle,
+                rules = refreshedRules,
+                toolsEnabled = toolsOn,
+            )
             val relevantExamples = SelfTrainingEngine.selectRelevantExamples(promptForModel, chat.id, allExamples, limit = 3)
             val historyPairs = SelfTrainingEngine.buildInitialHistoryPairs(
                 examples = relevantExamples,
                 recentTurns = priorMessages,
                 maxHistoryTurns = 8,
             )
-            // Signature changes whenever chat, systemPrompt, or selected few-shot examples evolve.
-            val convSig = "${chat.id}|${systemPrompt.hashCode()}|${relevantExamples.joinToString(",") { it.id }}"
+            val convSig = "${chat.id}|$toolsOn|${systemPrompt.hashCode()}|${relevantExamples.joinToString(",") { it.id }}"
 
-            // 3. Stream locally on LiteRT-LM!
             val result = LocalAiEngineHost.generateReply(
                 conversationSignature = convSig,
                 systemPrompt = systemPrompt,
@@ -359,14 +470,25 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 userText = promptForModel,
                 imageFilePath = imagePath,
                 temperature = chat.temperature,
+                toolSet = if (toolsOn) deviceToolSet else null,
                 onTokenChunk = { partial, liveTps ->
                     _state.update { it.copy(streamingReply = partial, liveTokensPerSec = liveTps) }
                 },
             )
 
+            val collectedActions = deviceToolSet.drainActions().toMutableList()
+            val notesUpdated = deviceToolSet.consumeNotesMutated()
+            if (toolsOn && collectedActions.isEmpty()) {
+                AuraDeviceToolSet.detectFallbackAction(promptForModel)?.let { collectedActions += it }
+            }
+
             result.onSuccess { gen ->
                 val replyText = gen.fullText.ifBlank {
-                    if (gen.cancelled) "(Stopped)" else "(Empty response)"
+                    when {
+                        collectedActions.isNotEmpty() -> "Action ready — tap below to confirm."
+                        gen.cancelled -> "(Stopped)"
+                        else -> "(Empty response)"
+                    }
                 }
                 val aiTurn = ChatTurn(
                     chatId = chat.id,
@@ -374,13 +496,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     text = replyText,
                     tokensPerSec = gen.tokensPerSec,
                     ttftMillis = gen.ttftMillis,
+                    actions = collectedActions,
                 )
-                withContext(Dispatchers.IO) {
+                val refreshedNotes = withContext(Dispatchers.IO) {
                     db.upsertMessage(aiTurn)
+                    if (notesUpdated) db.listNotes() else null
                 }
                 _state.update {
                     it.copy(
                         messages = it.messages + aiTurn,
+                        notes = refreshedNotes ?: it.notes,
                         streamingReply = "",
                         liveTokensPerSec = gen.tokensPerSec,
                         isGenerating = false,
@@ -391,6 +516,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     chatId = chat.id,
                     fromUser = false,
                     text = "Local engine error: ${err.message?.take(180) ?: "unknown error"}",
+                    actions = collectedActions,
                 )
                 withContext(Dispatchers.IO) { db.upsertMessage(errTurn) }
                 _state.update {
@@ -404,8 +530,55 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun executeDeviceAction(turnId: String, action: PendingDeviceAction) {
+        val result = AndroidActionLauncher.execute(appContext, action)
+        result.onSuccess { msg ->
+            showToast(msg)
+            viewModelScope.launch(Dispatchers.IO) {
+                val targetTurn = _state.value.messages.firstOrNull { it.id == turnId } ?: return@launch
+                val updatedActions = targetTurn.actions.map {
+                    if (it.id == action.id) it.copy(executed = true) else it
+                }
+                val updatedTurn = targetTurn.copy(actions = updatedActions)
+                db.upsertMessage(updatedTurn)
+                val msgs = db.listMessages(targetTurn.chatId)
+                _state.update { it.copy(messages = msgs) }
+            }
+        }.onFailure { err ->
+            showToast(err.message?.take(72) ?: "No app available for this action")
+        }
+    }
+
     fun stopGenerating() {
         LocalAiEngineHost.cancelGeneration()
+    }
+
+    // --- Local Notes & Tasks ---
+
+    fun addNote(title: String, body: String, isTask: Boolean) {
+        val cleanTitle = title.trim().take(120)
+        if (cleanTitle.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.upsertNote(LocalNoteItem(title = cleanTitle, body = body.trim().take(1500), isTask = isTask))
+            val notes = db.listNotes()
+            _state.update { it.copy(notes = notes, toastMessage = if (isTask) "Task saved" else "Note saved") }
+        }
+    }
+
+    fun toggleNoteCompleted(noteId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.toggleNoteCompleted(noteId)
+            val notes = db.listNotes()
+            _state.update { it.copy(notes = notes) }
+        }
+    }
+
+    fun deleteNote(noteId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.deleteNote(noteId)
+            val notes = db.listNotes()
+            _state.update { it.copy(notes = notes) }
+        }
     }
 
     // --- Interactive Training & Feedback ---

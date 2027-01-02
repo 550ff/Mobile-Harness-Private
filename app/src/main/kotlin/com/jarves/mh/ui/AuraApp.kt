@@ -1,7 +1,6 @@
 package com.jarves.mh.ui
 
 import android.content.Context
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,11 +41,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AirplanemodeActive
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -112,7 +116,9 @@ import com.jarves.mh.engine.ModelCatalog
 import com.jarves.mh.model.AiPersonaChat
 import com.jarves.mh.model.BackendPreference
 import com.jarves.mh.model.ChatTurn
+import com.jarves.mh.model.DeviceActionType
 import com.jarves.mh.model.EnginePhase
+import com.jarves.mh.model.PendingDeviceAction
 import com.jarves.mh.model.RamFit
 import com.jarves.mh.model.RuleCategory
 import com.jarves.mh.training.QuickFeedbackAction
@@ -138,6 +144,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
     var input by rememberSaveable { mutableStateOf("") }
     var showModelHub by rememberSaveable { mutableStateOf(false) }
     var showBrainSheet by rememberSaveable { mutableStateOf(false) }
+    var showNotesSheet by rememberSaveable { mutableStateOf(false) }
     var showNewChatDialog by rememberSaveable { mutableStateOf(false) }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
     var trainingTurn by remember { mutableStateOf<ChatTurn?>(null) }
@@ -267,6 +274,16 @@ internal fun AuraApp(viewModel: AuraViewModel) {
         )
     }
 
+    if (showNotesSheet) {
+        AuraNotesSheet(
+            notes = state.notes,
+            onAddNote = { title, body, isTask -> viewModel.addNote(title, body, isTask) },
+            onToggleTask = { viewModel.toggleNoteCompleted(it) },
+            onDeleteNote = { viewModel.deleteNote(it) },
+            onDismiss = { showNotesSheet = false },
+        )
+    }
+
     if (showAttachSheet) {
         val visionReady = state.loadedModelSpec?.supportsVision == true && state.visionEnabled
         ModalBottomSheet(
@@ -279,7 +296,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Add & Train", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Add & Tools", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickTile(Icons.Default.Image, "Photo", visionReady, Modifier.weight(1f)) {
                         showAttachSheet = false
@@ -289,7 +306,11 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                         showAttachSheet = false
                         launchCamera()
                     }
-                    QuickTile(Icons.Default.Psychology, "Teach", true, Modifier.weight(1f)) {
+                    QuickTile(Icons.Default.Checklist, "Notes", true, Modifier.weight(1f)) {
+                        showAttachSheet = false
+                        showNotesSheet = true
+                    }
+                    QuickTile(Icons.Default.Psychology, "Brain", true, Modifier.weight(1f)) {
                         showAttachSheet = false
                         showBrainSheet = true
                     }
@@ -409,6 +430,13 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                     HorizontalDivider(color = AuraPalette.Hairline)
 
                     DrawerActionRow(
+                        label = "Notes & Tasks",
+                        value = if (state.openTaskCount > 0) "${state.openTaskCount} open" else "${state.notes.size} saved",
+                    ) {
+                        scope.launch { drawerState.close() }
+                        showNotesSheet = true
+                    }
+                    DrawerActionRow(
                         label = "Local Models",
                         value = state.loadedModelSpec?.name ?: "${state.installedModelIds.size} saved",
                     ) {
@@ -500,6 +528,30 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                         Text(sub, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = AuraPalette.Muted, maxLines = 1)
                     }
 
+                    // Notes Pill (visible when tasks/notes exist)
+                    if (state.notes.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .auraPress { showNotesSheet = true }
+                                .clip(CircleShape)
+                                .background(AuraPalette.SurfaceElevated)
+                                .border(0.7.dp, AuraPalette.Hairline, CircleShape)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Default.Checklist, "Notes", tint = Color.White, modifier = Modifier.size(13.dp))
+                                Text(
+                                    "${if (state.openTaskCount > 0) state.openTaskCount else state.notes.size}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(5.dp))
+                    }
+
                     // Brain Pill
                     Box(
                         modifier = Modifier
@@ -507,21 +559,21 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                             .clip(CircleShape)
                             .background(AuraPalette.SurfaceElevated)
                             .border(0.7.dp, AuraPalette.Hairline, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Default.Psychology, "Brain", tint = Color.White, modifier = Modifier.size(14.dp))
                             Text(
                                 "${state.rules.size + state.examples.size}",
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
                             )
                         }
                     }
 
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
 
                     // Model Pill
                     val modelReady = state.engineStatus.phase == EnginePhase.READY || state.engineStatus.phase == EnginePhase.GENERATING
@@ -540,7 +592,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                             Text(
                                 when {
                                     state.engineStatus.phase == EnginePhase.LOADING -> "Loading"
-                                    modelReady -> (state.loadedModelSpec?.name ?: "Local").take(11)
+                                    modelReady -> (state.loadedModelSpec?.name ?: "Local").take(10)
                                     else -> "Get Model"
                                 },
                                 fontFamily = FontFamily.Monospace,
@@ -588,6 +640,34 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                     }
                 }
 
+                // Shared Text Quick-Action Banner (from Android Share Sheet)
+                AnimatedVisibility(visible = !state.sharedSnippet.isNullOrBlank()) {
+                    val shared = state.sharedSnippet.orEmpty()
+                    AuraCard(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        cornerRadius = 18.dp,
+                        padding = 12.dp,
+                        highlighted = true,
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Shared text", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { viewModel.clearSharedSnippet() }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, "Dismiss", tint = AuraPalette.Muted, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        Text(shared, fontSize = 12.sp, color = AuraPalette.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AuraChip("Summarize", true) { viewModel.sendMessage("Summarize this concisely:\n\n$shared") }
+                            AuraChip("Explain", false) { viewModel.sendMessage("Explain this clearly:\n\n$shared") }
+                            AuraChip("Save Note", false) {
+                                viewModel.addNote(shared.lineSequence().firstOrNull()?.take(60) ?: "Shared Note", shared, isTask = false)
+                                viewModel.clearSharedSnippet()
+                            }
+                        }
+                    }
+                }
+
                 // Conversation Canvas
                 LazyColumn(
                     state = listState,
@@ -602,11 +682,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                                 onOpenModels = { showModelHub = true },
                                 onOpenBrain = { showBrainSheet = true },
                                 onQuickPrompt = { prompt ->
-                                    if (state.engineStatus.phase == EnginePhase.READY) {
-                                        viewModel.sendMessage(prompt)
-                                    } else {
-                                        showModelHub = true
-                                    }
+                                    viewModel.sendMessage(prompt)
                                 },
                             )
                         }
@@ -619,6 +695,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                             onApprove = { viewModel.approveReply(turn) },
                             onQuickFeedback = { action -> viewModel.applyQuickFeedback(turn, action) },
                             onTrainReply = { trainingTurn = turn },
+                            onExecuteAction = { action -> viewModel.executeDeviceAction(turn.id, action) },
                         )
                     }
 
@@ -651,7 +728,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                     }
                 }
 
-                // Pure B&W iOS Composer
+                // Pure B&W iOS Composer + Above-Keyboard Tool Strip
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -700,7 +777,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                                 .border(0.6.dp, AuraPalette.Hairline, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Default.Add, "Add or train", tint = Color.White, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.Add, "Add or tools", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
 
                         BasicTextField(
@@ -720,7 +797,7 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                             decorationBox = { inner ->
                                 if (input.isEmpty()) {
                                     Text(
-                                        if (state.engineStatus.phase == EnginePhase.READY) "Talk or teach Aura…" else "Download a local model first…",
+                                        if (state.engineStatus.phase == EnginePhase.READY) "Talk, teach, or run an action…" else "Try '= 485*1.18' or 'set timer 25 min'…",
                                         fontSize = 15.5.sp,
                                         color = AuraPalette.Subtle,
                                         maxLines = 1,
@@ -763,6 +840,26 @@ internal fun AuraApp(viewModel: AuraViewModel) {
                             }
                         }
                     }
+
+                    // Above-Keyboard Accessory Strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AuraChip(
+                            label = if (state.toolsEnabled) "Tools ON" else "Tools OFF",
+                            selected = state.toolsEnabled,
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.setToolsEnabled(!state.toolsEnabled)
+                        }
+                        AuraChip("Notes", false) { showNotesSheet = true }
+                        AuraChip("Brain", false) { showBrainSheet = true }
+                        AuraChip("Models", false) { showModelHub = true }
+                    }
                 }
             }
 
@@ -803,11 +900,11 @@ private fun EmptyLocalHero(
 ) {
     val modelReady = state.engineStatus.phase == EnginePhase.READY
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 42.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        AuraLogoMark(size = 58.dp)
+        AuraLogoMark(size = 56.dp)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
                 state.activeChat?.title ?: "Aura",
@@ -848,12 +945,13 @@ private fun EmptyLocalHero(
             }
         } else {
             AuraCard(modifier = Modifier.fillMaxWidth(), elevated = false, padding = 14.dp) {
-                Text("Train me as we talk", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text("Train or trigger local actions", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    QuickPromptRow("Always reply in short bullet points and call me by name") { onQuickPrompt(it) }
-                    QuickPromptRow("My morning routine is wake up, study 1 hour, then college") { onQuickPrompt(it) }
-                    QuickPromptRow("Open AI Brain to view what I have learned so far") { onOpenBrain() }
+                    QuickPromptRow("Set a 25 minute focus timer for study") { onQuickPrompt(it) }
+                    QuickPromptRow("My morning routine is wake up at 6:30 AM and revise notes") { onQuickPrompt(it) }
+                    QuickPromptRow("= (485 * 1.18) + 50") { onQuickPrompt(it) }
+                    QuickPromptRow("Open AI Brain to view what I have learned") { onOpenBrain() }
                 }
             }
         }
@@ -885,6 +983,7 @@ private fun ChatTurnRow(
     onApprove: () -> Unit,
     onQuickFeedback: (QuickFeedbackAction) -> Unit,
     onTrainReply: () -> Unit,
+    onExecuteAction: (PendingDeviceAction) -> Unit,
 ) {
     if (turn.fromUser) {
         Column(
@@ -921,7 +1020,7 @@ private fun ChatTurnRow(
     } else {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SelectionContainer {
                 Text(
@@ -931,6 +1030,16 @@ private fun ChatTurnRow(
                     color = Color(0xFFF2F2F7),
                 )
             }
+
+            // 1-Tap Confirmed Device Action Cards (Alarms, Timers, Calendar, Drafts)
+            if (turn.actions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    turn.actions.forEach { action ->
+                        DeviceActionCard(action = action, onExecute = { onExecuteAction(action) })
+                    }
+                }
+            }
+
             if (turn.tokensPerSec > 0.5f || turn.learnedNote != null) {
                 val meta = buildList {
                     if (turn.tokensPerSec > 0.5f) add("${String.format(Locale.US, "%.1f", turn.tokensPerSec)} tok/s")
@@ -958,6 +1067,53 @@ private fun ChatTurnRow(
                     MiniTrainPill(label = "Casual", selected = false, icon = null) { onQuickFeedback(QuickFeedbackAction.CASUAL) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DeviceActionCard(
+    action: PendingDeviceAction,
+    onExecute: () -> Unit,
+) {
+    val icon = when (action.type) {
+        DeviceActionType.SET_ALARM -> Icons.Default.Alarm
+        DeviceActionType.SET_TIMER -> Icons.Default.Timer
+        DeviceActionType.ADD_CALENDAR_EVENT -> Icons.Default.CalendarMonth
+        DeviceActionType.DRAFT_MESSAGE -> Icons.AutoMirrored.Filled.Send
+    }
+    AuraCard(
+        elevated = true,
+        cornerRadius = 18.dp,
+        padding = 12.dp,
+        highlighted = !action.executed,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(AuraPalette.SurfacePill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, action.type.buttonLabel, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(action.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (action.subtitle.isNotBlank()) {
+                    Text(action.subtitle, fontSize = 11.5.sp, color = AuraPalette.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            AuraPillButton(
+                label = if (action.executed) "Done ✓" else action.type.buttonLabel,
+                primary = !action.executed,
+                height = 36.dp,
+                onClick = onExecute,
+            )
         }
     }
 }
@@ -1036,7 +1192,6 @@ private fun ModelHubSheet(
                 }
             }
 
-            // Hardware & Speed Controls
             AuraCard(elevated = false, padding = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1269,7 +1424,6 @@ private fun BrainStudioSheet(
                 }
             }
 
-            // Evolution Bar & Auto-Learned Style DNA
             AuraCard(highlighted = true, padding = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1291,7 +1445,6 @@ private fun BrainStudioSheet(
                 }
             }
 
-            // Segmented Tabs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1314,7 +1467,7 @@ private fun BrainStudioSheet(
                             OutlinedTextField(
                                 value = ruleInput,
                                 onValueChange = { ruleInput = it },
-                                placeholder = { Text("e.g. Every morning at 7 AM plan my 3 top tasks") },
+                                placeholder = { Text("e.g. My study timer is always 45 minutes") },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
                                 maxLines = 3,
@@ -1622,8 +1775,8 @@ private fun QuickTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, label, tint = if (enabled) Color.White else AuraPalette.Subtle, modifier = Modifier.size(22.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color.White else AuraPalette.Subtle)
+        Icon(icon, label, tint = if (enabled) Color.White else AuraPalette.Subtle, modifier = Modifier.size(21.dp))
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color.White else AuraPalette.Subtle, maxLines = 1)
     }
 }
 
