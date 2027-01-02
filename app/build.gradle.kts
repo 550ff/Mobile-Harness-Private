@@ -1,5 +1,4 @@
-import java.util.Properties
-import org.gradle.api.tasks.Sync
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -7,14 +6,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val testSecrets = Properties().apply {
-    val secretsFile = rootProject.file("test-secrets.properties")
-    if (secretsFile.isFile) secretsFile.inputStream().use(::load)
-}
-val playBuild = providers.gradleProperty("playBuild").orNull?.toBoolean() == true ||
-    providers.gradleProperty("playFeasibility").orNull?.toBoolean() == true
-val privacyPolicyUrl = providers.gradleProperty("privacyPolicyUrl").orNull
-    ?: "https://github.com/550ff/Mobile-Harness-Private/blob/main/PRIVACY.md"
 val uploadStorePath = providers.environmentVariable("MH_UPLOAD_STORE_FILE").orNull
 val uploadStorePassword = providers.environmentVariable("MH_UPLOAD_STORE_PASSWORD").orNull
 val uploadKeyAlias = providers.environmentVariable("MH_UPLOAD_KEY_ALIAS").orNull
@@ -25,129 +16,75 @@ val hasUploadSigning = listOf(
     uploadKeyAlias,
     uploadKeyPassword,
 ).all { !it.isNullOrBlank() }
-val runtimeReleaseBaseUrl =
-    "https://github.com/techjarves/Mobile-Harness/releases/download/runtime-2026.09.4"
-val appUpdateManifestUrl =
-    "https://raw.githubusercontent.com/550ff/Mobile-Harness-Private/main/app-update.json"
-val runtimeBundleDir = rootProject.layout.projectDirectory.dir("dist/runtime-bundles")
-val generatedRuntimeAssets = layout.buildDirectory.dir("generated/runtime-assets")
-
-val prepareBundledAgentAssets = tasks.register<Sync>("prepareBundledAgentAssets") {
-    from(runtimeBundleDir.file("pocketdev-agy-arm64-2026.09.1.tar.zst"))
-    into(generatedRuntimeAssets.map { it.dir("shared/runtime") })
-}
-
-val prepareOfflineRuntimeAssets = tasks.register<Sync>("prepareOfflineRuntimeAssets") {
-    from(
-        runtimeBundleDir.file("pocketdev-core-arm64-2026.09.5.tar.zst"),
-        runtimeBundleDir.file("pocketdev-claude-arm64-2026.11.1.tar.zst"),
-        runtimeBundleDir.file("pocketdev-python-arm64-2026.09.2.tar.zst"),
-        runtimeBundleDir.file("pocketdev-android-arm64-2026.09.1.tar.zst"),
-        runtimeBundleDir.file("pocketdev-dsh-arm64-2026.09.1.tar.zst"),
-    )
-    into(generatedRuntimeAssets.map { it.dir("offline/runtime") })
-}
-
-fun buildConfigString(value: String): String =
-    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
 android {
     namespace = "com.jarves.mh"
     compileSdk = 36
-    // NDK 28 emits flexible-page-size binaries for the static PRoot loader.
-    // NDK 26 accepted the max-page-size flag but still produced 4 KiB LOAD
-    // segments, which crash under 16 KiB Android runtimes. Builders may still
-    // override this explicitly with -PmhNdkVersion=<version>.
-    ndkVersion = providers.gradleProperty("mhNdkVersion").orNull ?: "28.2.13676358"
-
-    signingConfigs {
-        if (hasUploadSigning) {
-            create("upload") {
-                storeFile = rootProject.file(checkNotNull(uploadStorePath))
-                storePassword = checkNotNull(uploadStorePassword)
-                keyAlias = checkNotNull(uploadKeyAlias)
-                keyPassword = checkNotNull(uploadKeyPassword)
-                // AGP drops the legacy JAR signature for minSdk >= 24, but some
-                // OEM installers (vivo) reject APKs without it as "missing the
-                // developer certificate". Keep both; the key is unchanged.
-                enableV1Signing = true
-                enableV2Signing = true
-            }
-        }
-    }
 
     defaultConfig {
         applicationId = "com.jarves.mh"
         minSdk = 28
-        // The direct APK retains the proven target-28 PRoot execution path. The
-        // Play build targets current Android while its runtime path is validated.
-        targetSdk = if (playBuild) 36 else 28
-        // Keep literal defaults so F-Droid's static manifest parser can detect
-        // the tagged release. Gradle properties may still override Play builds.
-        versionCode = 17
-        versionName = "2.0.0"
-        providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
-        providers.gradleProperty("appVersionName").orNull?.let { versionName = it }
-
-        ndk.abiFilters += "arm64-v8a"
+        targetSdk = 36
+        versionCode = 18
+        versionName = "3.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 
-        buildConfigField("boolean", "IS_PLAY_BUILD", playBuild.toString())
-        buildConfigField("String", "PRIVACY_POLICY_URL", buildConfigString(privacyPolicyUrl))
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
 
-        buildConfigField(
-            "String",
-            "TEST_OPENROUTER_API_KEY",
-            "\"\"",
-        )
+    sourceSets {
+        getByName("main") {
+            java.setSrcDirs(listOf("src/main/kotlin"))
+            res.setSrcDirs(listOf("src/main/res-v3"))
+            assets.setSrcDirs(emptyList<String>())
+            jniLibs.setSrcDirs(emptyList<String>())
+        }
+        getByName("test") {
+            java.setSrcDirs(listOf("src/test/kotlin"))
+        }
     }
 
     flavorDimensions += "runtimeDelivery"
     productFlavors {
         create("online") {
             dimension = "runtimeDelivery"
-            buildConfigField("boolean", "OFFLINE_RUNTIME_BUNDLES", "false")
-            buildConfigField("String", "RUNTIME_RELEASE_BASE_URL", buildConfigString(runtimeReleaseBaseUrl))
-            buildConfigField("String", "APP_UPDATE_MANIFEST_URL", buildConfigString(appUpdateManifestUrl))
-            buildConfigField("String", "APP_VARIANT", "\"online\"")
         }
         create("offline") {
             dimension = "runtimeDelivery"
-            buildConfigField("boolean", "OFFLINE_RUNTIME_BUNDLES", "true")
-            buildConfigField("String", "RUNTIME_RELEASE_BASE_URL", buildConfigString(runtimeReleaseBaseUrl))
-            buildConfigField("String", "APP_UPDATE_MANIFEST_URL", buildConfigString(appUpdateManifestUrl))
-            buildConfigField("String", "APP_VARIANT", "\"offline\"")
         }
     }
 
-    sourceSets.getByName("offline").assets.srcDir(generatedRuntimeAssets.map { it.dir("offline") })
-    sourceSets.getByName("main").assets.srcDir(generatedRuntimeAssets.map { it.dir("shared") })
+    signingConfigs {
+        if (hasUploadSigning) {
+            create("upload") {
+                storeFile = file(uploadStorePath!!)
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
 
     buildTypes {
         debug {
-            // Keep CI/custom debug builds installable alongside the official app.
-            // Use the permanent key in CI when repository signing secrets are configured.
             applicationIdSuffix = ".custom"
-            if (hasUploadSigning) {
-                signingConfig = signingConfigs.getByName("upload")
-            }
-            buildConfigField(
-                "String",
-                "TEST_OPENROUTER_API_KEY",
-                buildConfigString(testSecrets.getProperty("openrouter.apiKey", "")),
-            )
+            versionNameSuffix = "-preview"
         }
         release {
             isMinifyEnabled = false
-            if (hasUploadSigning) {
-                signingConfig = signingConfigs.getByName("upload")
-            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasUploadSigning) {
+                signingConfig = signingConfigs.getByName("upload")
+            }
         }
     }
 
@@ -155,45 +92,31 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions.jvmTarget = "17"
+
     buildFeatures {
         compose = true
         buildConfig = true
     }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
+
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        jniLibs.useLegacyPackaging = true
     }
-    packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-    packaging.jniLibs.useLegacyPackaging = true
-    androidResources.noCompress += "zst"
+
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        disable += setOf(
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "AndroidGradlePluginVersion",
+        )
+    }
 }
 
-tasks.matching { it.name.startsWith("mergeOffline") && it.name.endsWith("Assets") }
-    .configureEach { dependsOn(prepareOfflineRuntimeAssets) }
-
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }
-    .configureEach { dependsOn(prepareBundledAgentAssets) }
-
-tasks.matching { it.name.contains("lint", ignoreCase = true) }
-    .configureEach { dependsOn(prepareBundledAgentAssets) }
-
-tasks.matching { it.name.contains("Offline") && it.name.contains("lint", ignoreCase = true) }
-    .configureEach { dependsOn(prepareOfflineRuntimeAssets) }
-
-tasks.register("playReadinessCheck") {
-    group = "verification"
-    description = "Checks configuration required before uploading a Mobile Harness Play bundle."
-    doLast {
-        check(playBuild) { "Run with -PplayBuild=true." }
-        check(privacyPolicyUrl.startsWith("https://")) {
-            "privacyPolicyUrl must be a public HTTPS URL."
-        }
-        check(hasUploadSigning) {
-            "Set MH_UPLOAD_STORE_FILE, MH_UPLOAD_STORE_PASSWORD, MH_UPLOAD_KEY_ALIAS, and MH_UPLOAD_KEY_PASSWORD."
-        }
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -209,10 +132,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("org.apache.commons:commons-compress:1.27.1")
-    implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
+
+    // Native on-device LLM inference (Google LiteRT-LM: GPU/CPU, Gemma 4, Qwen 3.5, Vision)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250107")
